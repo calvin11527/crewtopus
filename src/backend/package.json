@@ -1,6 +1,6 @@
 {
   "name": "crewtopus-backend",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Crewtopus Backend API",
   "main": "dist/index.js",
   "scripts": {
@@ -18,7 +18,7 @@
     "node-cron": "^4.6.0",
     "redis": "^4.7.0",
     "uuid": "^11.1.1",
-    "ws": "^8.22.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.9",

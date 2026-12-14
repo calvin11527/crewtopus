@@ -214,6 +214,8 @@ describe('StreamingConsole', () => {
         hasMore
       />
     );
+    // react-window may emit an initial scroll while mounting; assert the user scroll path.
+    onReachTop.mockClear();
     const log = document.getElementById('test-console-scroll')!;
     Object.defineProperty(log, 'scrollTop', { value: 0, writable: true, configurable: true });
     fireEvent.scroll(log);
