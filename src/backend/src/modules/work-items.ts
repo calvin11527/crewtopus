@@ -148,8 +148,17 @@ export function buildWorkItemAgentPrompt(item: WorkItem, criteria: string, workD
     : '';
 
   const skillsSection = buildAgentSkillsPromptSection(item.assignedAgentId, workDir);
+  const handoffPath = workDir ? path.join(workDir, 'handoff.md') : '';
+  const handoffNote =
+    handoffPath && fs.existsSync(handoffPath)
+      ? `\n\nPrevious role handoff: ${handoffPath}\nRead that file. The previous transcript is not pasted here.\n`
+      : '';
+  const description =
+    handoffNote && (item.description || '').length > 500
+      ? `${(item.description || '').slice(0, 500)}…`
+      : item.description || '';
 
-  return `Work item ${item.key}: ${item.title}\n\n${item.description || ''}${criteria}${skillsSection}${workDirSection}`;
+  return `Work item ${item.key}: ${item.title}\n\n${description}${criteria}${handoffNote}${skillsSection}${workDirSection}`;
 }
 
 interface SprintRow {

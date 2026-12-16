@@ -11,6 +11,7 @@ import {
   type SpawnCliOptions,
 } from './base';
 import { endCliStream, type CliStreamContext } from '../modules/cli-stream';
+import { describeCliEventObject } from '../modules/cli-events';
 import {
   DEFAULT_GROK_EFFORT,
   DEFAULT_GROK_MAX_TURNS,
@@ -90,6 +91,8 @@ function resolveGrokPermissionMode(
 
 /** Format one NDJSON streaming-json line for the agent console. */
 export function formatGrokStreamEvent(ev: GrokStreamEvent): string | null {
+  const action = describeCliEventObject(ev);
+  if (action) return `${action.label}\n`;
   if (ev.type === 'thought' && ev.data) return `\x1b[90m💭 ${ev.data}\x1b[0m`;
   if (ev.type === 'text' && ev.data) return ev.data;
   if (ev.type === 'end') {

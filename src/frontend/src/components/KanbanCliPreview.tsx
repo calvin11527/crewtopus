@@ -15,7 +15,16 @@ export default function KanbanCliPreview({ lines }: KanbanCliPreviewProps) {
       </div>
       <pre className="kanban-cli-preview-body">
         {lines.map((line, i) => (
-          <span key={`${i}-${line.slice(0, 12)}`} className="kanban-cli-preview-line">
+          <span
+            key={`${i}-${line.slice(0, 12)}`}
+            className={`kanban-cli-preview-line${
+              line.startsWith('edited ')
+                ? ' kanban-cli-preview-line--edit'
+                : line.startsWith('ran ')
+                  ? ' kanban-cli-preview-line--command'
+                  : ''
+            }`}
+          >
             {line}
           </span>
         ))}

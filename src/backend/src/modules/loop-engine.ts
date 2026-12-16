@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import type {
   AgentType,
   LoopStatus,
@@ -55,7 +57,8 @@ import { getWorkspace } from './workspace';
 import { persistLogEvent } from './log-events';
 import { isLoopCancelled as isLoopCancelRequested, clearLoopCancel } from './loop-cancel';
 import { updateAgentStatus } from './agent-registry';
-import { ApprovalRequiredError } from './approval-gate';
+import { ApprovalRequiredError, createApprovalRequest } from './approval-gate';
+import { workItemRequestsPlan } from './outbound-pipeline';
 import { assertLoopContract } from './loop-contract';
 
 export type { ReviewVerdict };
@@ -94,6 +97,8 @@ export interface AgentLoopOptions {
   escalationContext?: EscalationRetryContext;
   /** Redeem a previously approved high-sensitivity request. */
   approvalId?: string;
+  /** The operator already approved the plan for this run. Implement may start. */
+  planApproved?: boolean;
   /** Continue a restarted loop from the phase that already has an artifact. */
   resume?: {
     phase: 'review' | 'evals';
@@ -795,6 +800,76 @@ export async function runAgentLoop(input: {
           continue;
         }
 
+        if (
+          currentItem &&
+          isPrimaryImplement &&
+          iteration === 1 &&
+          !options.planApproved &&
+          !options.reviewOnly &&
+          !resumeHere &&
+          workItemRequestsPlan(currentItem.id)
+        ) {
+          const planPrompt =
+            `AGENTHUB_PLAN_PHASE\n\n` +
+            `Work item ${currentItem.key}: ${currentItem.title}\n\n` +
+            `${currentItem.description || ''}\n\n` +
+            'Write a short implementation plan and stop. Do not edit project files yet.\n' +
+            'Start the plan with the heading "# Plan".';
+          const { pipeline: planResult } = await runLoopAgentStep({
+            workItemId,
+            item: currentItem,
+            workflowId,
+            agentType: step.agent,
+            agentId: stepAgentId,
+            phase: 'plan',
+            stepName: 'plan',
+            prompt: planPrompt,
+            capability: 'plan',
+            workDir,
+            filesBefore,
+            loopIteration: iteration,
+            executionLabel,
+            deltaSinceMs,
+            demo: options.demo,
+            approvalId: pendingApprovalId,
+          });
+          pendingApprovalId = undefined;
+          let planFile = workDir ? path.join(workDir, 'plan.md') : undefined;
+          if (workDir) {
+            fs.mkdirSync(workDir, { recursive: true });
+            fs.writeFileSync(path.join(workDir, 'plan.md'), `${planResult.content}\n`, 'utf-8');
+            try {
+              planFile = writeLoopStepArtifact({
+                item: currentItem,
+                workDir,
+                iteration,
+                phase: 'plan',
+                stepName: 'plan',
+                content: planResult.content,
+                auditId: planResult.auditId,
+              });
+            } catch {
+              /* artifact is best-effort; plan.md is the review copy */
+            }
+          }
+          const approval = createApprovalRequest(
+            {
+              files: [`// plan.md\n${planResult.content}`],
+              diffs: [],
+              symbols: planFile ? [planFile] : [],
+              maxTokens: 8000,
+              sensitivityLevel: 1,
+            },
+            workflowId,
+            {
+              workItemId,
+              loopRunId,
+              summary: `Plan review for ${currentItem.key}`,
+            }
+          );
+          throw new ApprovalRequiredError(approval);
+        }
+
         if (options.reviewOnly && phase !== 'review') {
           if (phase === 'implementation') {
             const seeded =
@@ -837,7 +912,12 @@ export async function runAgentLoop(input: {
               { implement: lastImplementArtifact, review: lastReviewArtifact }
             );
           } else if (isPrimaryImplement && iteration === 1) {
-            stepPrompt = buildWorkItemAgentPrompt(currentItem, criteria, workDir);
+            const planPath = workDir ? path.join(workDir, 'plan.md') : '';
+            const planNote =
+              options.planApproved && planPath && fs.existsSync(planPath)
+                ? `\n\nThe operator approved the plan. Read ${planPath} and implement it. Do not paste the plan back.`
+                : '';
+            stepPrompt = buildWorkItemAgentPrompt(currentItem, criteria, workDir) + planNote;
           } else if (isPrimaryImplement && iteration > 1) {
             stepPrompt = buildFixPrompt(
               currentItem,

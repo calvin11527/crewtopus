@@ -29,6 +29,7 @@ import { buildLoopRetryPayload, isTerminalLoopStatus } from '../modules/loop-ret
 import { enqueueWorkItemAgent, getActiveJobForWorkItem, getWorkItemLiveJob } from '../modules/job-queue';
 import { assertWorkItemRunnable, assertWorkItemEditable, WorkItemBusyError } from '../modules/work-item-guard';
 import { ApprovalRequiredError } from '../modules/approval-gate';
+import { saveFailedRunAsFixture } from '../modules/save-loop-fixture';
 import { runFullLifecycleSync, startFullLifecycle } from '../modules/full-lifecycle';
 import {
   getSprintTeamView,
@@ -565,6 +566,24 @@ router.get('/:id/loop-runs', (req: Request, res: Response) => {
     return;
   }
   res.json(listLoopRuns(req.params.id));
+});
+
+router.post('/:id/save-fixture', (req: Request, res: Response) => {
+  try {
+    const saved = saveFailedRunAsFixture(req.params.id);
+    res.status(201).json({ id: saved.id, path: saved.path, expect: saved.task.expect });
+  } catch (err) {
+    const message = (err as Error).message;
+    if (message === 'Work item not found') {
+      res.status(404).json({ message });
+      return;
+    }
+    if (message.startsWith('No failed')) {
+      res.status(409).json({ message });
+      return;
+    }
+    res.status(422).json({ message });
+  }
 });
 
 router.get('/:id/loop-runs/:runId', (req: Request, res: Response) => {

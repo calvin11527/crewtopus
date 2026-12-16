@@ -12,6 +12,8 @@ export interface ConsoleLogEntry {
   stream?: 'stdout' | 'stderr';
   /** True while a CLI stream chunk has not yet ended with a newline. */
   partial?: boolean;
+  /** Set when a CLI stream event is its own row (edited a file, or ran a command). */
+  kind?: 'edit' | 'command';
 }
 
 export interface CliStreamState {
@@ -292,6 +294,16 @@ export function integrateCliOutput(
   for (const part of parts) {
     const cleaned = stripAnsi(part);
     if (!cleaned) continue;
+    const kind = cleaned.startsWith('edited ')
+      ? 'edit'
+      : cleaned.startsWith('ran ')
+        ? 'command'
+        : undefined;
+    if (kind) {
+      const entry = createConsoleEntry(msg.timestamp, 'info', cleaned, stream);
+      nextEntries = [...nextEntries, { ...entry, kind, partial: false }];
+      continue;
+    }
     nextEntries = coalesceCliEntry(
       nextEntries,
       msg.timestamp,

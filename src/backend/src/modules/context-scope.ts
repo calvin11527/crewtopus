@@ -229,7 +229,12 @@ export function truncateToTokenBudgetWithSummary(
   for (const file of scope.files) {
     const rel = extractRelFromFileBlock(file);
     const tier =
-      rel === 'scratchpad.md' || rel.endsWith('/scratchpad.md') ? 1 : (tierByRel.get(rel) ?? 4);
+      rel === 'scratchpad.md' ||
+      rel.endsWith('/scratchpad.md') ||
+      rel === 'handoff.md' ||
+      rel.endsWith('/handoff.md')
+        ? 1
+        : (tierByRel.get(rel) ?? 4);
     const tokens = estimateTokens(file);
 
     if (used + tokens > budget) {

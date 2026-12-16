@@ -432,6 +432,10 @@ export function buildWorkItemContextGroups(
   const residualRepo = uniquePaths(filteredRepo, seen).slice(0, repoCap);
 
   const groups: ContextFileGroup[] = [];
+  const handoffPath = resolvedWorkDir ? path.join(resolvedWorkDir, 'handoff.md') : '';
+  if (handoffPath && fs.existsSync(handoffPath)) {
+    groups.push({ tier: 1, label: 'handoff', filePaths: uniquePaths([handoffPath], seen) });
+  }
   const scratchpadPath = resolvedWorkDir ? path.join(resolvedWorkDir, 'scratchpad.md') : '';
   if (scratchpadPath && fs.existsSync(scratchpadPath)) {
     groups.push({ tier: 1, label: 'scratchpad', filePaths: uniquePaths([scratchpadPath], seen) });

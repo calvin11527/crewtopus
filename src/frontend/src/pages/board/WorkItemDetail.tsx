@@ -17,7 +17,7 @@ import {
 import AgentConsole from '../../components/AgentConsole';
 import StatusBadge from '../../components/StatusBadge';
 import WorkItemAgentHistory from '../../components/WorkItemAgentHistory';
-import { useApprovals, useApproveRequest, useRejectRequest, useWorkItemLoopRuns, type PipelineStepResult } from '../../api/hooks';
+import { useApprovals, useApproveRequest, useRejectRequest, useSaveLoopFixture, useWorkItemLoopRuns, type PipelineStepResult } from '../../api/hooks';
 import LoopGateLights from './LoopGateLights';
 import { gatesFromLoopRun, type GateState } from '../../utils/loop-gates';
 import type { useWorkItemAgentConsole } from '../../hooks/useWorkItemAgentConsole';
@@ -26,6 +26,7 @@ import type { WorkItemNow } from '../../utils/derive-work-item-now';
 import { displayWorkItemTitle, isOversizedTitle, titleOverflowBody } from '../../utils/work-item-display';
 import type {
   AgentType,
+  ApprovalRequest,
   EvalResult,
   LoopStatus,
   WorkItem,
@@ -246,6 +247,13 @@ function gatesFromPipeline(result: PipelineResultState): {
   return { reviewer, tester, harness };
 }
 
+function planMarkdown(req: ApprovalRequest): string | null {
+  if (!req.summary?.startsWith('Plan review')) return null;
+  const file = req.contextScope.files.find((entry) => entry.includes('# Plan') || entry.includes('plan.md'));
+  if (!file) return null;
+  return file.replace(/^\/\/ plan\.md\n/, '');
+}
+
 function CardApprovalActions({ workItemId }: { workItemId: string }) {
   const { data: approvals } = useApprovals();
   const approve = useApproveRequest();
@@ -260,8 +268,14 @@ function CardApprovalActions({ workItemId }: { workItemId: string }) {
     );
   }
 
+  const plan = pending.map(planMarkdown).find((body) => body);
   return (
     <div className="board-now-approve">
+      {plan ? (
+        <pre className="plan-review-body" aria-label="Plan awaiting approval">
+          {plan}
+        </pre>
+      ) : null}
       {pending.map((req) => (
         <span key={req.id} className="board-now-approve-row">
           <button
@@ -286,6 +300,30 @@ function CardApprovalActions({ workItemId }: { workItemId: string }) {
         All requests
       </a>
     </div>
+  );
+}
+
+function SaveFixtureButton({ workItemId, loopStatus }: { workItemId: string; loopStatus: string }) {
+  const save = useSaveLoopFixture();
+  const [message, setMessage] = useState<string | null>(null);
+  if (loopStatus !== 'escalated' && loopStatus !== 'failed') return null;
+  return (
+    <span className="save-fixture">
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm"
+        disabled={save.isPending}
+        onClick={() => {
+          save.mutate(workItemId, {
+            onSuccess: (saved) => setMessage(`Saved fixture ${saved.id}`),
+            onError: (err) => setMessage(err instanceof Error ? err.message : 'Could not save fixture'),
+          });
+        }}
+      >
+        Save as fixture
+      </button>
+      {message ? <span className="text-muted">{message}</span> : null}
+    </span>
   );
 }
 
@@ -627,6 +665,7 @@ export default function WorkItemDetail({
                   <GitBranch size={14} /> Run pipeline
                 </button>
               )}
+              <SaveFixtureButton workItemId={boardItem.id} loopStatus={boardItem.loopStatus} />
               {boardItem.loopStatus === 'running' && (
                 <button
                   id="btn-cancel-loop"

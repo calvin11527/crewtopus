@@ -79,6 +79,7 @@ function ConsoleLogRow({
       style={style}
       className={`streaming-console-line${isSelected ? ' streaming-console-line--selected' : ''}`}
       data-severity={entry.severity}
+      data-kind={entry.kind}
       data-stream={entry.stream}
       data-partial={entry.partial ? 'true' : undefined}
       role="option"
