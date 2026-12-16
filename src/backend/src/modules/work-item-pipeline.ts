@@ -228,6 +228,13 @@ export async function runWorkItemPipeline(
   // Demo mode keeps pure mock agents so quota/CLI issues never block first-run.
   const loop = options.demo ? baseLoop : applySprintTeamToLoop(baseLoop, item?.sprintId);
   const loopOptions = resolvePipelineLoopOptions(options);
+  if (options.approvalId && !loopOptions.planApproved) {
+    const { getApprovalRequest } = await import('./approval-gate');
+    const approval = getApprovalRequest(options.approvalId);
+    if (approval?.summary?.startsWith('Plan review')) {
+      loopOptions.planApproved = true;
+    }
+  }
   const result = await runAgentLoop({
     loop,
     workflowId,

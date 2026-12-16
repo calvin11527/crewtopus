@@ -129,7 +129,7 @@ export function isMockFallbackAllowed(request: {
   return false;
 }
 
-function workItemRequestsPlan(workItemId?: string): boolean {
+export function workItemRequestsPlan(workItemId?: string): boolean {
   if (!workItemId) return false;
   const item = getWorkItem(workItemId);
   if (!item) return false;
@@ -147,6 +147,7 @@ function resolvePermissionMode(
   pipelinePhase?: string,
   capability?: string
 ): string {
+  if (pipelinePhase === 'plan' || capability === 'plan') return 'plan';
   const isReview = pipelinePhase === 'review' || capability === 'review';
   const isImplementation = pipelinePhase === 'implementation' || capability === 'implementation';
   // BA (analysis) / PM (planning) must write artifacts under the work item output dir.

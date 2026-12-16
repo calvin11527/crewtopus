@@ -4268,6 +4268,35 @@ body {
   font-size: 0.75rem;
 }
 
+.plan-review-body {
+  flex: 1 1 100%;
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-sm);
+}
+
+.save-fixture {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kanban-cli-preview-line--edit,
+.streaming-console-line[data-kind='edit'] .streaming-console-msg {
+  color: var(--accent-green);
+}
+
+.kanban-cli-preview-line--command,
+.streaming-console-line[data-kind='command'] .streaming-console-msg {
+  color: var(--accent-amber, #e0a106);
+}
+
 .audit-work-item-filter {
   display: flex;
   align-items: center;

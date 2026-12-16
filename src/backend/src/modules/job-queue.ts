@@ -393,6 +393,21 @@ export function recoverStaleLoopJobs(): number {
   for (const row of running) {
     if (isWorkerProcessAlive(row.worker_pid)) continue;
 
+    if (row.job_type === 'workflow_execution') {
+      const job = getLoopJob(row.id);
+      const executionId = typeof job?.payload.executionId === 'string' ? job.payload.executionId : '';
+      const execution = executionId
+        ? (getDatabase()
+            .prepare(`SELECT status, current_step FROM workflow_execution WHERE id = ?`)
+            .get(executionId) as { status: string; current_step: number } | undefined)
+        : undefined;
+      if (execution && (execution.status === 'active' || execution.status === 'paused')) {
+        resetLoopJobPending(row.id, {});
+        recovered++;
+        continue;
+      }
+    }
+
     const item = row.work_item_id ? getWorkItem(row.work_item_id) : null;
     const outputDir = item ? resolveWorkItemOutputDir(item) : '';
     const run = getDatabase()

@@ -32,7 +32,9 @@ export class MockAdapter implements AgentAdapter {
       MOCK_RESPONSES[Object.keys(MOCK_RESPONSES).find((k) => fullPrompt.toLowerCase().includes(k)) || ''] ||
       MOCK_RESPONSES.default;
 
-    if (fullPrompt.includes('AGENTHUB_BA_PHASE') && cwd) {
+    if (fullPrompt.includes('AGENTHUB_PLAN_PHASE')) {
+      content = '# Plan\n\n1. Read the story\n2. Change only the files the plan names\n3. Leave tests for the tester step\n';
+    } else if (fullPrompt.includes('AGENTHUB_BA_PHASE') && cwd) {
       fs.mkdirSync(cwd, { recursive: true });
       const requirements =
         '# Requirements\n\n## Scope\nImplement the requested story with clear acceptance criteria.\n';

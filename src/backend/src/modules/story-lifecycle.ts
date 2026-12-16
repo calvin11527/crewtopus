@@ -249,6 +249,31 @@ export function parsePmDecomposition(content: string): PmDecomposition | null {
   return null;
 }
 
+function oneParagraph(content: string, max = 400): string {
+  const flat = content.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, max).trimEnd()}…`;
+}
+
+/** Short handoff the next role reads. The full transcript stays in the phase artifact. */
+export function writeRoleHandoff(workDir: string, role: string, content: string, files: string[]): string {
+  fs.mkdirSync(workDir, { recursive: true });
+  const file = path.join(workDir, 'handoff.md');
+  const body = [
+    `# Handoff — ${role}`,
+    '',
+    oneParagraph(content) || '(empty)',
+    '',
+    '## Files',
+    ...(files.length ? files.map((name) => `- ${name}`) : ['- (none)']),
+    '',
+    'Read this file. Do not expect the previous role’s full transcript in the prompt.',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, body, 'utf-8');
+  return file;
+}
+
 function writeBaArtifacts(workDir: string, content: string, story: WorkItem): void {
   fs.mkdirSync(workDir, { recursive: true });
   fs.writeFileSync(path.join(workDir, 'plan.md'), content, 'utf-8');
@@ -286,12 +311,17 @@ function buildBaPrompt(story: WorkItem, criteria: string, workDir: string): stri
 }
 
 function buildPmPrompt(story: WorkItem, criteria: string, workDir: string, childCount: number): string {
-  const body = clipForPrompt(story.description || '', 4_000);
+  const handoffPath = path.join(workDir, 'handoff.md');
+  const handoff = fs.existsSync(handoffPath) ? fs.readFileSync(handoffPath, 'utf-8') : '';
+  const body = handoff
+    ? `Business analyst handoff: ${handoffPath}\n${oneParagraph(handoff, 500)}`
+    : clipForPrompt(story.description || '', 4_000);
   return (
     `AGENTHUB_PM_PHASE\n\n` +
     `You are the project manager decomposing a story into developer tasks.\n\n` +
     `Story ${story.key}: ${story.title}\n\n${body}${criteria}\n\n` +
-    `Working directory (read BA artifacts here; you have write access): ${workDir}\n` +
+    `Working directory (read handoff.md and BA artifacts here; you have write access): ${workDir}\n` +
+    `Do not expect the full BA transcript in this prompt.\n` +
     (childCount > 0 ? `Note: ${childCount} child task(s) already exist — do not duplicate.\n` : '') +
     `\nDecide whether the story is atomic (one developer can implement as-is) or should be split.\n` +
     `End your response with a fenced JSON block in exactly this shape:\n` +
@@ -387,6 +417,7 @@ export async function runStoryBaPhase(
   });
 
   writeBaArtifacts(workDir, result.content, story);
+  writeRoleHandoff(workDir, 'business analyst', result.content, ['requirements.md', 'plan.md']);
   const parsedCriteria = parseBaAcceptanceCriteria(result.content);
   const acceptanceCriteria =
     parsedCriteria.length > 0
@@ -450,6 +481,7 @@ export async function runStoryPmPhase(
     approvalId: options.approvalId,
   });
 
+  const handoffPath = writeRoleHandoff(workDir, 'project manager', result.content, ['handoff.md', 'plan.md']);
   const decomposition = parsePmDecomposition(result.content);
   const developer = resolveSprintAgent(sprintId, 'developer');
   const children: WorkItem[] = [...existingChildren];
@@ -465,7 +497,7 @@ export async function runStoryPmPhase(
       const child = createWorkItem({
         type: 'task',
         title: spec.title.trim(),
-        description: spec.description,
+        description: `${spec.description || ''}\n\nHandoff: ${handoffPath}`.trim(),
         parentId: story.id,
         sprintId: story.sprintId,
         workspaceId: story.workspaceId,
@@ -476,6 +508,8 @@ export async function runStoryPmPhase(
         acceptanceCriteria: spec.acceptanceCriteria ?? [],
         labels: ['lifecycle:pm_child'],
       });
+      const childDir = resolveWorkItemOutputDir(child);
+      fs.copyFileSync(handoffPath, path.join(childDir, 'handoff.md'));
       children.push(child);
     }
     status = 'todo';

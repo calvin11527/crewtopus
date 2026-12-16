@@ -672,6 +672,16 @@ export interface WorkItemLoopRun {
   startedAt: string;
 }
 
+export function useSaveLoopFixture() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      api.post<{ id: string; path: string; expect: { loopStatus: string; reviewVerdict: string } }>(
+        `/work-items/${id}/save-fixture`,
+        {}
+      ),
+  });
+}
+
 export function useWorkItemLoopRuns(workItemId: string | null) {
   return useQuery<WorkItemLoopRun[]>({
     queryKey: queryKeys.workItemLoopRuns(workItemId ?? ''),

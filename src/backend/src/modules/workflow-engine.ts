@@ -93,6 +93,20 @@ function mapExecution(row: ExecutionRow): WorkflowExecution {
   };
 }
 
+const STEP_RESULT_MARKER = '{"steps":';
+
+/** Restore completed step outputs saved before a restart. */
+export function restoreWorkflowStepResults(result?: string): string[] {
+  if (!result || !result.startsWith(STEP_RESULT_MARKER)) return [];
+  try {
+    const parsed = JSON.parse(result) as { steps?: unknown };
+    if (!Array.isArray(parsed.steps)) return [];
+    return parsed.steps.filter((step): step is string => typeof step === 'string');
+  } catch {
+    return [];
+  }
+}
+
 function persistExecution(execution: WorkflowExecution): void {
   getDatabase()
     .prepare(
@@ -301,7 +315,7 @@ export async function runQueuedWorkflowExecution(payload: {
   const active: ActiveExecution = {
     execution,
     workflow,
-    stepResults: [],
+    stepResults: restoreWorkflowStepResults(execution.result),
     loopResults: [],
     paused: false,
     cancelled: false,
@@ -370,6 +384,7 @@ async function runExecutionLoop(executionId: string): Promise<void> {
       );
       active.stepResults.push(result);
       execution.currentStep++;
+      execution.result = JSON.stringify({ steps: active.stepResults });
       persistExecution(execution);
       emitStep(executionId, execution.currentStep - 1, step.name, 'completed');
     } catch (err) {

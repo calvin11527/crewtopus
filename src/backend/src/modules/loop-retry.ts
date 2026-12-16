@@ -31,6 +31,7 @@ export interface LoopRetryPayload {
   escalationContext?: EscalationRetryContext;
   autoChainFix?: boolean;
   approvalId?: string;
+  planApproved?: boolean;
   /** Set when a restart requeues a pipeline that already wrote a phase artifact. */
   resume?: {
     phase: 'review' | 'evals';

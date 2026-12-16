@@ -185,4 +185,15 @@ describe('work-item-console entries', () => {
     expect(entries[0].partial).toBe(false);
     expect(entries[1].message).toBe('next');
   });
+
+  it('keeps an edited-file event as its own row', () => {
+    const msg: WSMessage = {
+      type: 'work_item:cli_output',
+      timestamp: '2026-06-28T12:00:08.000Z',
+      payload: { workItemId: 'wi-1', stream: 'stdout', chunk: 'edited src/foo.ts\nran tests\n' },
+    };
+    const { entries } = integrateCliOutput([], msg, INITIAL_CLI_STREAM_STATE);
+    expect(entries.map((entry) => entry.kind)).toEqual(['edit', 'command']);
+    expect(entries.map((entry) => entry.message)).toEqual(['edited src/foo.ts', 'ran tests']);
+  });
 });

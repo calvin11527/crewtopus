@@ -166,9 +166,7 @@ export function deriveWorkItemNow(input: {
   const liveProgress =
     job?.status === 'running' ||
     input.item.loopStatus === 'running' ||
-    (input.item.status === 'in_progress' &&
-      input.item.loopStatus !== 'escalated' &&
-      input.item.loopStatus !== 'failed');
+    (input.item.status === 'in_progress' && input.item.loopStatus !== 'escalated');
   if (liveProgress) {
     const silent = job?.status === 'running' && !input.hasCliOutput;
     let waitReason = input.hasCliOutput ? 'Live output on Run' : `Starting ${agentBit}`;
