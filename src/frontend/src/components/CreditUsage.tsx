@@ -108,7 +108,13 @@ function CreditRow({
 
       <div className="credit-usage-metrics">
         <div className="credit-usage-stat">
-          <span className="credit-usage-label">Tokens</span>
+          <span className="credit-usage-label">
+            {(entry.providerTokenCount ?? 0) > 0 ||
+            entry.trackingSource === 'provider' ||
+            entry.trackingSource === 'dashboard_primary'
+              ? 'Tokens'
+              : 'Tokens (estimated)'}
+          </span>
           <span className="credit-usage-value">{formatTokens(tokens)}</span>
         </div>
         <div className="credit-usage-stat">

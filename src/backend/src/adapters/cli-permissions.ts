@@ -57,9 +57,10 @@ export function appendCopilotPermissionArgs(args: string[], input: AdapterInput)
 
   if (writable || alwaysApprove || process.env.COPILOT_ALLOW_ALL === 'true') {
     args.push('--allow-all-tools');
-    if (process.env.COPILOT_ALLOW_ALL_PATHS !== 'false') {
-      args.push('--allow-all-paths');
-    }
+    // All-paths is an explicit workspace/operator flag. The default is the work-item dirs above.
+    const allowAllPaths =
+      input.config?.allowAllPaths === true || process.env.COPILOT_ALLOW_ALL_PATHS === 'true';
+    if (allowAllPaths) args.push('--allow-all-paths');
   }
   if (alwaysApprove || process.env.COPILOT_YOLO === 'true') {
     args.push('--yolo');
@@ -86,12 +87,12 @@ export function appendClaudePermissionArgs(args: string[], input: AdapterInput):
 
   if (alwaysApprove) {
     args.push('--dangerously-skip-permissions');
-  } else if (writable || permissionMode === 'bypassPermissions') {
-    args.push('--permission-mode', 'bypassPermissions');
   } else if (permissionMode === 'plan' || permissionMode === 'readOnly') {
     args.push('--permission-mode', 'plan');
-  } else if (permissionMode === 'acceptEdits') {
+  } else if (permissionMode === 'acceptEdits' || (writable && permissionMode !== 'bypassPermissions')) {
     args.push('--permission-mode', 'acceptEdits');
+  } else if (permissionMode === 'bypassPermissions') {
+    args.push('--permission-mode', 'bypassPermissions');
   } else if (capability === 'review') {
     args.push('--permission-mode', 'plan');
   }

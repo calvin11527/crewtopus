@@ -34,7 +34,7 @@ const DEFAULT_PROFILE: HarnessProfile = {
   auditSnapshots: process.env.AGENTHUB_AUDIT_SNAPSHOTS !== 'false',
   cliMaxOutputBytes: Number(process.env.AGENTHUB_CLI_MAX_OUTPUT_BYTES) || 10 * 1024 * 1024,
   allowedWriteRoots: [],
-  implementationPermission: 'bypassPermissions',
+  implementationPermission: 'acceptEdits',
   reviewPermission: 'plan',
 };
 

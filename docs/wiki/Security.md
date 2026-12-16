@@ -4,7 +4,7 @@
 
 ## Short version
 
-- Crewtopus runs agents with **broad local tool and filesystem access**.
+- Crewtopus runs agents with **broad local tool and filesystem access**. `allowedWriteRoots` checks the outbound working directory only. It does not constrain writes the CLI makes after it is spawned.
 - Use only on **trusted machines** and **trusted repositories**.
 - Do **not** expose the API to the public internet without authentication.
 - Report vulnerabilities **privately** via GitHub Security Advisories — not public issues.

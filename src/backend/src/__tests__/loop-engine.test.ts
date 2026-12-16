@@ -238,7 +238,7 @@ describe('Loop Engine (AH-39)', () => {
     clearLoopCancel(item.id);
   });
 
-  it('includes work-dir excerpts in fix prompt on iteration > 1', async () => {
+  it('cites artifacts instead of pasting transcripts in the fix prompt', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-fix-prompt-'));
     process.env.AGENTHUB_WORK_DIR = tmp;
 
@@ -301,7 +301,8 @@ describe('Loop Engine (AH-39)', () => {
 
     expect(result.loopStatus).toBe('approved');
     expect(capturedFixPrompt).toContain('fix-me.ts');
-    expect(capturedFixPrompt).toContain('truncated');
+    expect(capturedFixPrompt).toContain('Artifact:');
+    expect(capturedFixPrompt).not.toContain('export const x = 1');
 
     delete process.env.AGENTHUB_WORK_DIR;
     fs.rmSync(tmp, { recursive: true, force: true });

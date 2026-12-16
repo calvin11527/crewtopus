@@ -66,6 +66,7 @@ export const queryKeys = {
   sprints: ['work-items', 'sprints'] as const,
   workItemActivity: (id: string) => ['work-items', id, 'activity'] as const,
   workItemLoop: (id: string) => ['work-items', id, 'loop'] as const,
+  workItemLoopRuns: (id: string) => ['work-items', id, 'loop-runs'] as const,
   workItemDeliverables: (id: string) => ['work-items', id, 'deliverables'] as const,
   workItemLiveJob: (id: string) => ['work-items', id, 'active-job'] as const,
   fsBrowse: (path?: string) => ['fs', 'browse', path ?? 'home'] as const,
@@ -87,6 +88,20 @@ export function useCreateWorkspace() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: { name: string; description?: string }) => api.post<Workspace>('/workspaces', data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.workspaces }),
+  });
+}
+
+export function useUpdateWorkspace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      config,
+    }: {
+      id: string;
+      config: Record<string, unknown>;
+    }) => api.put<Workspace>(`/workspaces/${id}`, { config }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.workspaces }),
   });
 }
@@ -462,6 +477,22 @@ export function useCreateWorkflow() {
   });
 }
 
+export function useUpdateWorkflow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      name,
+      definition,
+    }: {
+      id: string;
+      name: string;
+      definition: WorkflowDefinition;
+    }) => api.put<Workflow>(`/workflows/${id}`, { name, definition }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.workflows }),
+  });
+}
+
 export function useExecuteWorkflow() {
   const qc = useQueryClient();
   return useMutation({
@@ -483,8 +514,12 @@ export function useExecutions(workflowId: string) {
   });
 }
 
-export function useAuditLog() {
-  return useQuery<AuditEntry[]>({ queryKey: queryKeys.audit, queryFn: () => api.get('/audit?limit=100') });
+export function useAuditLog(workItemId?: string) {
+  const query = workItemId ? `&workItemId=${encodeURIComponent(workItemId)}` : '';
+  return useQuery<AuditEntry[]>({
+    queryKey: [...queryKeys.audit, workItemId ?? 'all'] as const,
+    queryFn: () => api.get(`/audit?limit=100${query}`),
+  });
 }
 
 export function useAuditEntry(id: string | null) {
@@ -626,6 +661,25 @@ export function useWorkItemActivity(workItemId: string | null, pollWhileBusy = f
   });
 }
 
+export interface WorkItemLoopRun {
+  id: string;
+  verdict?: string;
+  testingVerdict?: string;
+  evalSummary?: string;
+  loopStatus?: string;
+  iteration: number;
+  status: string;
+  startedAt: string;
+}
+
+export function useWorkItemLoopRuns(workItemId: string | null) {
+  return useQuery<WorkItemLoopRun[]>({
+    queryKey: queryKeys.workItemLoopRuns(workItemId ?? ''),
+    queryFn: () => api.get(`/work-items/${workItemId}/loop-runs`),
+    enabled: !!workItemId,
+  });
+}
+
 export function useWorkItemLoop(workItemId: string | null, pollWhileBusy = false) {
   const connectionStatus = useAppStore((s) => s.connectionStatus);
   return useQuery<WorkItemLoopHistory>({
@@ -712,7 +766,7 @@ export function useRunWorkItemAgent() {
 }
 
 export interface PipelineStepResult {
-  phase: 'implementation' | 'review';
+  phase: 'implementation' | 'review' | 'testing' | string;
   agentType: AgentType;
   content: string;
   auditId: string;

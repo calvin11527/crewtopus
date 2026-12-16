@@ -88,6 +88,15 @@ describe('deriveWorkItemNow', () => {
     expect(now.detail).toContain('ENAMETOOLONG');
   });
 
+  it('names the gate that blocked an escalated card', () => {
+    const now = deriveWorkItemNow({
+      item: { ...item, status: 'in_review', loopStatus: 'escalated' },
+      blockReason: 'tests',
+    });
+    expect(now.cardLine).toBe('Blocked: tests');
+    expect(now.cta).toBe('retry');
+  });
+
   it('hides the strip when idle with no live job', () => {
     const now = deriveWorkItemNow({
       item: { ...item, status: 'todo', loopStatus: 'idle' },

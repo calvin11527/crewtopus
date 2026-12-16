@@ -110,7 +110,7 @@ export class MockAdapter implements AgentAdapter {
     return {
       content,
       tokenCount: estimateTokens(fullPrompt) + estimateTokens(content),
-      metadata: { adapter: 'mock', deterministic: true, capability },
+      metadata: { adapter: 'mock', deterministic: true, capability, tokenSource: 'estimate' },
     };
   }
 

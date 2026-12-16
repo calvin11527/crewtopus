@@ -661,6 +661,36 @@ export function initDatabase(): Database.Database {
       db!.prepare('UPDATE schema_version SET version = ?').run(14);
       version = 14;
     }
+
+    if (version < 15) {
+      const loopRunCols = db!.prepare('PRAGMA table_info(loop_run)').all() as { name: string }[];
+      const loopRunNames = new Set(loopRunCols.map((c) => c.name));
+      if (!loopRunNames.has('phase')) {
+        db!.exec('ALTER TABLE loop_run ADD COLUMN phase TEXT');
+      }
+      if (!loopRunNames.has('last_step_file')) {
+        db!.exec('ALTER TABLE loop_run ADD COLUMN last_step_file TEXT');
+      }
+      db!.exec(`CREATE TABLE IF NOT EXISTS loop_step_trace (
+        id TEXT PRIMARY KEY,
+        work_item_id TEXT,
+        loop_run_id TEXT,
+        iteration INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        step_name TEXT,
+        agent_type TEXT,
+        eval_ids TEXT,
+        artifact_path TEXT,
+        token_count INTEGER,
+        token_source TEXT,
+        created_at TEXT NOT NULL
+      )`);
+      db!.exec(
+        'CREATE INDEX IF NOT EXISTS idx_loop_step_trace_work_item ON loop_step_trace(work_item_id)'
+      );
+      db!.prepare('UPDATE schema_version SET version = ?').run(15);
+      version = 15;
+    }
   });
 
   migrate();

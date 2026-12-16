@@ -27,6 +27,7 @@ export default function Logs() {
       text: debouncedText.trim() || undefined,
       from: filters.from,
       to: filters.to,
+      workItemId: filters.workItemId,
     }),
     [
       filters.agentId,
@@ -35,6 +36,7 @@ export default function Logs() {
       debouncedText,
       filters.from,
       filters.to,
+      filters.workItemId,
     ]
   );
 

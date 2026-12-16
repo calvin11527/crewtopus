@@ -362,6 +362,7 @@ describe('Harness Engineering (AH-40)', () => {
     const profile = resolveHarnessProfile(null, item);
     expect(profile.tokenBudget).toBe(4000);
     expect(profile.retryPolicy.maxAttempts).toBe(5);
+    expect(profile.implementationPermission).toBe('acceptEdits');
   });
 
   it('resolves per-phase permission modes from workspace config', () => {

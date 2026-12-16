@@ -3,6 +3,7 @@ import { FolderKanban, Plus, Trash2, FolderGit2, FolderOpen, Star, AlertTriangle
 import {
   useWorkspaces,
   useCreateWorkspace,
+  useUpdateWorkspace,
   useDeleteWorkspace,
   useRepositories,
   useAddRepository,
@@ -21,6 +22,7 @@ interface RemoveFolderTarget {
 export default function Workspaces() {
   const { data: workspaces, isLoading } = useWorkspaces();
   const createWs = useCreateWorkspace();
+  const updateWs = useUpdateWorkspace();
   const deleteWs = useDeleteWorkspace();
   const [modalOpen, setModalOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -168,6 +170,23 @@ export default function Workspaces() {
                 Agents on work items assigned to <strong>{selectedWorkspace?.name}</strong> will use the
                 primary folder for context files and CLI working directory.
               </p>
+
+              {selectedWorkspace && (
+                <label className="workspace-scratchpad-toggle">
+                  <input
+                    type="checkbox"
+                    checked={selectedWorkspace.config?.scratchpad === true}
+                    disabled={updateWs.isPending}
+                    onChange={(e) =>
+                      updateWs.mutate({
+                        id: selectedWorkspace.id,
+                        config: { ...selectedWorkspace.config, scratchpad: e.target.checked },
+                      })
+                    }
+                  />
+                  Harness scratchpad (short memory file injected as first context)
+                </label>
+              )}
 
               <div className="repo-list">
                 {repos?.length === 0 ? (

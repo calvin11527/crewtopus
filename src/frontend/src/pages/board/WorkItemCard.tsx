@@ -4,6 +4,9 @@ import { isWorkItemBusy, workItemBusyMessage } from '../../utils/work-item-busy'
 import { workItemLifecycleChip } from '../../utils/work-item-agent-history';
 import { displayWorkItemTitle } from '../../utils/work-item-display';
 import type { WorkItem, WorkItemStatus } from '../../types';
+import { useWorkItemLoopRuns } from '../../api/hooks';
+import { blockingReason, gatesFromLoopRun } from '../../utils/loop-gates';
+import LoopGateLights from './LoopGateLights';
 import { COLUMNS, LOOP_STATUS_LABEL, TYPE_COLORS, loopBadgeLabel } from './constants';
 
 interface WorkItemCardProps {
@@ -22,6 +25,7 @@ interface WorkItemCardProps {
   onMove: (item: WorkItem, toStatus: WorkItemStatus) => void;
   dragging?: boolean;
   nowLine?: string | null;
+  pipelineBlockedReason?: string | null;
 }
 
 export default function WorkItemCard({
@@ -40,7 +44,14 @@ export default function WorkItemCard({
   onMove,
   dragging = false,
   nowLine,
+  pipelineBlockedReason,
 }: WorkItemCardProps) {
+  const showGates =
+    item.loopStatus === 'approved' || item.loopStatus === 'escalated' || item.loopStatus === 'failed';
+  const { data: loopRuns } = useWorkItemLoopRuns(showGates ? item.id : null);
+  const latestRun = loopRuns?.[0];
+  const gateReason = latestRun ? blockingReason(latestRun) : null;
+  const gates = latestRun ? gatesFromLoopRun(latestRun) : null;
   const cardBusy = isWorkItemBusy(item, cardHasJob);
   const busyTitle = cardBusy ? workItemBusyMessage(item, cardHasJob) : undefined;
   const desc = item.description?.trim() ?? '';
@@ -89,7 +100,16 @@ export default function WorkItemCard({
         </div>
       </div>
       <h4 className="kanban-title">{displayWorkItemTitle(item.title)}</h4>
-      {nowLine ? <p className="kanban-now-line">{nowLine}</p> : null}
+      {(() => {
+        const line =
+          nowLine && gateReason && (nowLine === 'Blocked' || nowLine === 'Stopped')
+            ? `Blocked: ${gateReason}`
+            : nowLine || (gateReason && (item.loopStatus === 'escalated' || item.loopStatus === 'failed')
+                ? `Blocked: ${gateReason}`
+                : null);
+        return line ? <p className="kanban-now-line">{line}</p> : null;
+      })()}
+      {gates ? <LoopGateLights {...gates} compact /> : null}
       {desc ? <p className="kanban-desc">{desc}</p> : null}
       {cardBusy && (
         <p className="kanban-busy-hint">
@@ -132,8 +152,8 @@ export default function WorkItemCard({
             type="button"
             className="btn btn--sm btn--ghost"
             onClick={() => onRunPipeline(item)}
-            disabled={cardBusy || runPending}
-            title={busyTitle ?? 'Grok → Copilot loop until approved'}
+            disabled={cardBusy || runPending || Boolean(pipelineBlockedReason)}
+            title={pipelineBlockedReason ?? busyTitle ?? 'Grok → Copilot loop until approved'}
           >
             <GitBranch size={12} />
           </button>

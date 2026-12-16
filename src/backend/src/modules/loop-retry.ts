@@ -31,6 +31,14 @@ export interface LoopRetryPayload {
   escalationContext?: EscalationRetryContext;
   autoChainFix?: boolean;
   approvalId?: string;
+  /** Set when a restart requeues a pipeline that already wrote a phase artifact. */
+  resume?: {
+    phase: 'review' | 'evals';
+    iteration: number;
+    implementFile?: string;
+    reviewFile?: string;
+    testingFile?: string;
+  };
 }
 
 export function isTerminalLoopStatus(status: LoopStatus): boolean {

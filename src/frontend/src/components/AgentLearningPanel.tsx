@@ -43,7 +43,8 @@ export default function AgentLearningPanel() {
       </div>
       <p className="text-muted agent-learning-intro">
         Crewtopus observes adapter runs, CLI help, and usage signals — then suggests improvements
-        (adapter failover, model fixes, auth). Apply is always opt-in.
+        (adapter failover, model fixes, auth). Apply is always opt-in. A critical suggestion
+        blocks Run pipeline until you apply or dismiss it.
       </p>
 
       <div className="agent-learning-grid">

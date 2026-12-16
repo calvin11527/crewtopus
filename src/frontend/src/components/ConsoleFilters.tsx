@@ -8,6 +8,7 @@ export interface ConsoleFilterState {
   text?: string;
   from?: string;
   to?: string;
+  workItemId?: string;
 }
 
 interface ConsoleFiltersProps {
@@ -40,7 +41,8 @@ function hasActiveFilters(value: ConsoleFilterState): boolean {
       value.severity ||
       value.text?.trim() ||
       value.from ||
-      value.to
+      value.to ||
+      value.workItemId
   );
 }
 
@@ -111,6 +113,16 @@ export default function ConsoleFilters({ value, onChange, agents }: ConsoleFilte
             </option>
           ))}
         </select>
+      </label>
+
+      <label className="console-filters-field">
+        <span className="console-filters-label">Work item</span>
+        <input
+          className="console-filters-input"
+          placeholder="Work item id"
+          value={value.workItemId ?? ''}
+          onChange={(e) => patch({ workItemId: e.target.value.trim() || undefined })}
+        />
       </label>
 
       <label className="console-filters-field">

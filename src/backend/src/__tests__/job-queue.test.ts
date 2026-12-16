@@ -16,9 +16,11 @@ import {
   recoverOrphanedInProgressWorkItems,
 } from '../modules/job-queue';
 import { runWorkItemAgent } from '../modules/work-items';
-import { getLoopRun } from '../modules/loop-run';
+import { createLoopRun, getLoopRun } from '../modules/loop-run';
 import { runWorkItemPipeline } from '../modules/work-item-pipeline';
 import { resolveJobConcurrency } from '../modules/loop-worker';
+import { resolveWorkItemOutputDir } from '../modules/work-item-context';
+import { writeLoopStepArtifact } from '../modules/loop-output';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -112,6 +114,37 @@ describe('Job Queue (M4)', () => {
     const recovered = recoverStaleLoopJobs();
     expect(recovered).toBeGreaterThanOrEqual(1);
     expect(getLoopJob(job.id)?.status).toBe('failed');
+  });
+
+  it('requeues a stale pipeline at review when the implementation artifact exists', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-resume-'));
+    const previous = process.env.AGENTHUB_WORK_DIR;
+    process.env.AGENTHUB_WORK_DIR = tmp;
+    const item = createWorkItem({ type: 'task', title: 'Resume review', assignedAgentType: 'mock' });
+    updateWorkItem(item.id, { status: 'in_progress', loopStatus: 'running' });
+    const workflowId = ensureGrokCopilotWorkflow();
+    const job = enqueueWorkItemPipeline(item.id, workflowId);
+    claimNextPendingJob();
+    createLoopRun({ workItemId: item.id, loopId: 'resume', maxIterations: 1, jobId: job.id });
+    writeLoopStepArtifact({
+      item: getWorkItem(item.id)!,
+      workDir: resolveWorkItemOutputDir(item),
+      iteration: 1,
+      phase: 'implementation',
+      stepName: 'implement',
+      content: 'Wrote the feature.',
+    });
+    getDatabase().prepare('UPDATE loop_job SET worker_pid = ? WHERE id = ?').run(999_999, job.id);
+
+    recoverStaleLoopJobs();
+
+    const resumed = getLoopJob(job.id);
+    expect(resumed?.status).toBe('pending');
+    expect(resumed?.payload.resume).toMatchObject({ phase: 'review', iteration: 1 });
+    expect(getWorkItem(item.id)?.loopStatus).toBe('running');
+    if (previous === undefined) delete process.env.AGENTHUB_WORK_DIR;
+    else process.env.AGENTHUB_WORK_DIR = previous;
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 
   it('should recover work items stuck in running loop with no active job', () => {

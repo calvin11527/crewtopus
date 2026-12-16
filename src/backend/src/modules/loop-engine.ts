@@ -11,7 +11,6 @@ import { broadcast } from '../websocket';
 import { now } from '../utils/helpers';
 import {
   buildWorkItemContextScope,
-  buildWorkDirExcerpts,
   resolveWorkItemOutputDir,
   resolveWorkItemWorkDir,
 } from './work-item-context';
@@ -31,7 +30,6 @@ import {
   parseReviewVerdict,
   parseTestingVerdict,
   type ReviewVerdict,
-  type TestingVerdict,
   type EvalResult,
   type LoopEval,
 } from './eval-harness';
@@ -41,9 +39,20 @@ import {
   completeLoopRun,
   failLoopRun,
   cancelLoopRun,
+  recordLoopStepTrace,
 } from './loop-run';
 import { incrementCounter } from '../metrics';
-import { publishLoopOutput, writeLoopStepArtifact, writeLoopEvalArtifact } from './loop-output';
+import {
+  publishLoopOutput,
+  writeLoopStepArtifact,
+  writeLoopEvalArtifact,
+  oneParagraphSummary,
+  collectGitDiff,
+  readStepArtifactBody,
+  writePhaseScratchpad,
+} from './loop-output';
+import { getWorkspace } from './workspace';
+import { persistLogEvent } from './log-events';
 import { isLoopCancelled as isLoopCancelRequested, clearLoopCancel } from './loop-cancel';
 import { updateAgentStatus } from './agent-registry';
 import { ApprovalRequiredError } from './approval-gate';
@@ -85,6 +94,14 @@ export interface AgentLoopOptions {
   escalationContext?: EscalationRetryContext;
   /** Redeem a previously approved high-sensitivity request. */
   approvalId?: string;
+  /** Continue a restarted loop from the phase that already has an artifact. */
+  resume?: {
+    phase: 'review' | 'evals';
+    iteration: number;
+    implementFile?: string;
+    reviewFile?: string;
+    testingFile?: string;
+  };
 }
 
 /** @alias AgentLoopOptions — used by work-item pipeline API */
@@ -115,12 +132,22 @@ function emitLoopUpdate(
   });
 }
 
+function citeStep(input: { label: string; content: string; artifact?: string; diffStat?: string }): string {
+  const lines = [
+    input.artifact ? `Artifact: ${input.artifact}` : 'Artifact: (not on disk)',
+    `Summary: ${oneParagraphSummary(input.content) || '(empty)'}`,
+  ];
+  if (input.diffStat) lines.push(`Diff stat:\n${input.diffStat}`);
+  return `## ${input.label}\n${lines.join('\n')}`;
+}
+
 function buildReviewPrompt(
   item: WorkItem,
   implementOutput: string,
   workDir?: string,
   filesCreated: string[] = [],
-  agentId?: string
+  agentId?: string,
+  implementArtifact?: string
 ): string {
   const criteria =
     item.acceptanceCriteria.length > 0
@@ -134,12 +161,19 @@ function buildReviewPrompt(
         ? `\nWorking directory: ${workDir}`
         : '';
 
-  const skillsSection = buildAgentSkillsPromptSection(agentId ?? item.assignedAgentId);
+  const skillsSection = buildAgentSkillsPromptSection(agentId ?? item.assignedAgentId, workDir);
+  const diffStat = workDir ? collectGitDiff(workDir).stat : '';
 
   return (
     `Work item ${item.key}: Review the implementation.\n\n` +
     `## Original task\n${item.title}\n${item.description || ''}${criteria}${skillsSection}\n\n` +
-    `## Implementation output\n${implementOutput}${filesSection}\n\n` +
+    `${citeStep({
+      label: 'Implementation',
+      content: implementOutput,
+      artifact: implementArtifact,
+      diffStat,
+    })}${filesSection}\n\n` +
+    'The full implementation markdown stays on disk at the artifact path. Do not expect it pasted here.\n' +
     'Review for correctness, security, code quality, and acceptance criteria.\n' +
     'Start your response with exactly APPROVED or CHANGES_REQUESTED on the first line, then detailed feedback.'
   );
@@ -152,7 +186,8 @@ function buildFixPrompt(
   iteration: number,
   workDir?: string,
   filesInWorkDir: string[] = [],
-  agentId?: string
+  agentId?: string,
+  artifacts?: { implement?: string; review?: string }
 ): string {
   const criteria =
     item.acceptanceCriteria.length > 0
@@ -166,16 +201,25 @@ function buildFixPrompt(
         ? `\nWorking directory: ${workDir}`
         : '';
 
-  const excerpts = workDir && filesInWorkDir.length > 0 ? buildWorkDirExcerpts(workDir, filesInWorkDir) : '';
-  const skillsSection = buildAgentSkillsPromptSection(agentId ?? item.assignedAgentId);
+  const skillsSection = buildAgentSkillsPromptSection(agentId ?? item.assignedAgentId, workDir);
+  const diffStat = workDir ? collectGitDiff(workDir).stat : '';
 
   return (
     `Work item ${item.key} — iteration ${iteration}: Address reviewer feedback from the previous pass.\n\n` +
     `## Original task\n${item.title}\n${item.description || ''}${criteria}${skillsSection}\n\n` +
-    `## Your prior implementation\n${priorImplementation}\n\n` +
-    `## Reviewer feedback (CHANGES_REQUESTED)\n${reviewFeedback}\n\n` +
-    `${filesSection}${excerpts}\n\n` +
-    'Apply the requested changes in the working directory. Do not only describe fixes — write or update the files.'
+    `${citeStep({
+      label: 'Prior implementation',
+      content: priorImplementation,
+      artifact: artifacts?.implement,
+      diffStat,
+    })}\n\n` +
+    `${citeStep({
+      label: 'Reviewer feedback',
+      content: reviewFeedback,
+      artifact: artifacts?.review,
+    })}\n\n` +
+    `${filesSection}\n\n` +
+    'Apply the requested changes in the working directory. The full transcripts stay on disk. Do not only describe fixes — write or update the files.'
   );
 }
 
@@ -570,7 +614,12 @@ export async function runAgentLoop(input: {
   let loopStatus: LoopStatus = 'running';
   let lastImplementOutput = '';
   let lastReviewFeedback = '';
+  let lastImplementArtifact: string | undefined;
+  let lastReviewArtifact: string | undefined;
   let lastEvalResults: EvalResult[] = [];
+  const scratchpadOn = item?.workspaceId
+    ? getWorkspace(item.workspaceId)?.config?.scratchpad === true
+    : false;
 
   const loopRunId = createLoopRun({
     workItemId,
@@ -669,10 +718,35 @@ export async function runAgentLoop(input: {
       let iterationReviewAuditId: string | undefined;
       let iterationImplementAuditId: string | undefined;
       let iterationTestingOutput = '';
-      let iterationTestingVerdict: TestingVerdict = 'unknown';
+      let iterationTestingVerdict = 'na';
       const iterationStepOutputs = new Map<string, string>();
 
+      const resumeHere =
+        options.resume && options.resume.iteration === iteration ? options.resume : undefined;
+      if (resumeHere?.phase === 'evals') {
+        if (resumeHere.implementFile) {
+          iterationImplementOutput = readStepArtifactBody(resumeHere.implementFile);
+          lastImplementOutput = iterationImplementOutput;
+          lastImplementArtifact = resumeHere.implementFile;
+        }
+        if (resumeHere.reviewFile) {
+          iterationReviewOutput = readStepArtifactBody(resumeHere.reviewFile);
+          reviewVerdict = parseReviewVerdict(iterationReviewOutput, {
+            parser: loop.verdictParser,
+            onUnknownVerdict: loop.onUnknownVerdict,
+            customRegex: loop.verdictRegex,
+          });
+          lastReviewFeedback = iterationReviewOutput;
+          lastReviewArtifact = resumeHere.reviewFile;
+        }
+        if (resumeHere.testingFile) {
+          iterationTestingOutput = readStepArtifactBody(resumeHere.testingFile);
+          iterationTestingVerdict = parseTestingVerdict(iterationTestingOutput);
+        }
+      }
+
       for (let stepIdx = 0; stepIdx < loop.steps.length; stepIdx++) {
+        if (resumeHere?.phase === 'evals') break;
         if (workItemId && checkLoopCancelled(workItemId)) {
           loopStatus = 'cancelled';
           cancelLoopRun(loopRunId);
@@ -701,6 +775,26 @@ export async function runAgentLoop(input: {
         const stepAgentId =
           typeof step.config?.agentId === 'string' ? step.config.agentId : currentItem?.assignedAgentId;
 
+        if (
+          resumeHere?.phase === 'review' &&
+          phase !== 'review'
+        ) {
+          if (phase === 'implementation' || isPrimaryImplement) {
+            const seeded = resumeHere.implementFile
+              ? readStepArtifactBody(resumeHere.implementFile)
+              : lastImplementOutput;
+            iterationImplementOutput = seeded;
+            lastImplementOutput = seeded;
+            iterationImplementFiles = listFilesInDir(workDir);
+            if (resumeHere.implementFile) lastImplementArtifact = resumeHere.implementFile;
+          }
+          if (phase === 'testing' && resumeHere.testingFile) {
+            iterationTestingOutput = readStepArtifactBody(resumeHere.testingFile);
+            iterationTestingVerdict = parseTestingVerdict(iterationTestingOutput);
+          }
+          continue;
+        }
+
         if (options.reviewOnly && phase !== 'review') {
           if (phase === 'implementation') {
             const seeded =
@@ -723,7 +817,8 @@ export async function runAgentLoop(input: {
               iterationImplementOutput || iterationPriorOutputs.at(-1) || '',
               workDir,
               iterationImplementFiles,
-              stepAgentId
+              stepAgentId,
+              lastImplementArtifact
             );
           } else if (
             isPrimaryImplement &&
@@ -738,7 +833,8 @@ export async function runAgentLoop(input: {
               iteration,
               workDir,
               listFilesInDir(workDir),
-              stepAgentId
+              stepAgentId,
+              { implement: lastImplementArtifact, review: lastReviewArtifact }
             );
           } else if (isPrimaryImplement && iteration === 1) {
             stepPrompt = buildWorkItemAgentPrompt(currentItem, criteria, workDir);
@@ -750,14 +846,15 @@ export async function runAgentLoop(input: {
               iteration,
               workDir,
               listFilesInDir(workDir),
-              stepAgentId
+              stepAgentId,
+              { implement: lastImplementArtifact, review: lastReviewArtifact }
             );
           } else {
             const basePrompt =
               (step.config?.prompt as string) || `Execute the "${step.name}" step.`;
             stepPrompt =
               buildGenericLoopPrompt(basePrompt, iterationPriorOutputs) +
-              buildAgentSkillsPromptSection(stepAgentId);
+              buildAgentSkillsPromptSection(stepAgentId, workDir);
           }
         } else {
           stepPrompt = buildGenericLoopPrompt(
@@ -855,9 +952,10 @@ export async function runAgentLoop(input: {
           loopIteration: iteration,
         });
 
+        let stepArtifact: string | undefined;
         if (currentItem && workDir) {
           try {
-            writeLoopStepArtifact({
+            stepArtifact = writeLoopStepArtifact({
               item: currentItem,
               workDir,
               iteration,
@@ -866,9 +964,55 @@ export async function runAgentLoop(input: {
               content: stepResult.content,
               auditId: stepResult.auditId,
             });
+            if (phase === 'review') lastReviewArtifact = stepArtifact;
+            else if (isPrimaryImplement || phase === 'implementation') lastImplementArtifact = stepArtifact;
+            updateLoopRun(loopRunId, { phase, lastStepFile: stepArtifact, iteration });
+            if (scratchpadOn) {
+              writePhaseScratchpad({
+                outputDir: resolveWorkItemOutputDir(currentItem) || workDir,
+                phase,
+                iteration,
+                content: stepResult.content,
+                filesTouched: stepFiles,
+              });
+            }
           } catch {
             /* artifact write is best-effort */
           }
+        }
+
+        try {
+          recordLoopStepTrace({
+            workItemId,
+            loopRunId,
+            iteration,
+            phase,
+            stepName: step.name,
+            agentType: stepResult.agentType,
+            artifactPath: stepArtifact,
+            tokenCount: stepResult.tokenCount,
+            tokenSource: stepResult.tokenSource ?? 'estimate',
+          });
+          if (workItemId) {
+            persistLogEvent({
+              workItemId,
+              agentType: stepResult.agentType,
+              severity: 'info',
+              source: 'loop-step',
+              message: `${currentItem?.key ?? workItemId} iter ${iteration} ${phase}/${step.name}`,
+              metadata: {
+                iteration,
+                phase,
+                stepName: step.name,
+                artifactPath: stepArtifact,
+                tokenCount: stepResult.tokenCount,
+                tokenSource: stepResult.tokenSource ?? 'estimate',
+                auditId: stepResult.auditId,
+              },
+            });
+          }
+        } catch {
+          /* trace is best-effort */
         }
       }
 
@@ -882,7 +1026,7 @@ export async function runAgentLoop(input: {
       const testingBlocked =
         hasTestingStep &&
         !options.reviewOnly &&
-        iterationTestingVerdict === 'fail';
+        (iterationTestingVerdict === 'fail' || iterationTestingVerdict === 'unknown');
 
       const evals: LoopEval[] =
         loop.evals ??
@@ -949,13 +1093,23 @@ export async function runAgentLoop(input: {
 
       if (currentItem && workDir && lastEvalResults.length > 0) {
         try {
-          writeLoopEvalArtifact({
+          const evalArtifact = writeLoopEvalArtifact({
             item: currentItem,
             workDir,
             iteration,
             evalResults: lastEvalResults,
             reviewVerdict,
             testingVerdict: iterationTestingVerdict,
+          });
+          recordLoopStepTrace({
+            workItemId,
+            loopRunId,
+            iteration,
+            phase: 'evals',
+            stepName: 'evals',
+            evalIds: lastEvalResults.map((e) => e.evalId),
+            artifactPath: evalArtifact,
+            tokenSource: 'estimate',
           });
         } catch {
           /* best-effort */
@@ -994,7 +1148,7 @@ export async function runAgentLoop(input: {
       if (workItemId) {
         const iterationOutcome = evalBlocked
           ? testingBlocked
-            ? `${reviewVerdict} (tester FAIL)`
+            ? `${reviewVerdict} (tester ${iterationTestingVerdict === 'unknown' ? 'UNKNOWN' : 'FAIL'})`
             : `${reviewVerdict} (evals blocked: ${evalSummary})`
           : reviewVerdict;
         logWorkItemActivity({
@@ -1063,11 +1217,14 @@ export async function runAgentLoop(input: {
           lastEvalResults
         );
         if (testingBlocked) {
+          const unknown = iterationTestingVerdict === 'unknown';
           lastReviewFeedback = [
             lastReviewFeedback,
             '',
-            '## Tester step failed (must PASS before the loop can complete)',
-            iterationTestingOutput.slice(0, 1500) || 'Tester reported FAIL.',
+            unknown
+              ? '## Tester step did not report PASS or FAIL (unknown is not a pass)'
+              : '## Tester step failed (must PASS before the loop can complete)',
+            iterationTestingOutput.slice(0, 400) || (unknown ? 'Tester output had no PASS/FAIL.' : 'Tester reported FAIL.'),
           ].join('\n');
         }
         if (loop.until === 'step_output_match' && !stepOutputMatched) {
