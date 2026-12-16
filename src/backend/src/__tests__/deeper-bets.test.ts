@@ -109,11 +109,11 @@ describe('deeper harness bets', () => {
     });
     const pack = path.join(tmp, 'tasks.json');
     fs.writeFileSync(pack, '[]\n');
-    const saved = saveFailedRunAsFixture(item.id, { packPath: pack, note: 'from the board' });
+    const saved = saveFailedRunAsFixture(item.id, { packPath: pack });
     const tasks = JSON.parse(fs.readFileSync(pack, 'utf-8')) as Array<{ id: string; expect: { loopStatus: string } }>;
     expect(tasks.map((task) => task.id)).toContain(saved.id);
     expect(tasks[0].expect.loopStatus).toBe('escalated');
-    expect(saved.task.note).toBe('from the board');
+    expect(saved.task).not.toHaveProperty('note');
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 

@@ -4,6 +4,7 @@ import { getWorkItem } from './work-items';
 import { listLoopRuns } from './loop-run';
 import { readStepArtifactBody } from './loop-output';
 import { resolveWorkItemOutputDir } from './work-item-context';
+import { resolveWithinRoot } from '../utils/safe-path';
 
 export interface SavedLoopTask {
   id: string;
@@ -12,8 +13,6 @@ export interface SavedLoopTask {
   testing: string;
   review: string;
   expect: { loopStatus: string; reviewVerdict: string };
-  sourceRunId?: string;
-  note?: string;
 }
 
 function defaultPackPath(): string {
@@ -24,24 +23,91 @@ export function resolveFixturePackPath(): string {
   return process.env.CREWTOPUS_FIXTURE_PACK || process.env.AGENTHUB_FIXTURE_PACK || defaultPackPath();
 }
 
-function artifactBody(outputDir: string, iteration: number, phase: string): string {
-  const dir = path.join(outputDir, 'loop-artifacts');
-  if (!fs.existsSync(dir)) return '';
-  const match = fs
-    .readdirSync(dir)
-    .find((name) => name.startsWith(`iter-${iteration}-${phase}-`) && name.endsWith('.md'));
-  if (!match) return '';
+/** CodeQL path barrier: resolved path must stay under root. */
+function pathInside(root: string, ...segments: string[]): string {
+  return resolveWithinRoot(root, ...segments);
+}
+
+function readIfPresent(filePath: string): string | null {
   try {
-    return readStepArtifactBody(path.join(dir, match));
+    return fs.readFileSync(filePath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function writeReplacing(filePath: string, contents: string): void {
+  const dir = path.dirname(path.resolve(filePath));
+  const rootResolved = path.resolve(dir);
+  const candidate = path.resolve(rootResolved, path.basename(filePath));
+  const prefix = rootResolved.endsWith(path.sep) ? rootResolved : `${rootResolved}${path.sep}`;
+  if (candidate !== rootResolved && !candidate.startsWith(prefix)) {
+    throw new Error('Path escapes allowed root');
+  }
+  fs.mkdirSync(rootResolved, { recursive: true });
+  const tmp = path.resolve(rootResolved, `.${path.basename(candidate)}.${process.pid}.tmp`);
+  if (!tmp.startsWith(prefix)) {
+    throw new Error('Path escapes allowed root');
+  }
+  fs.writeFileSync(tmp, contents, { encoding: 'utf-8', flag: 'w' });
+  fs.renameSync(tmp, candidate);
+}
+
+function artifactBody(outputDir: string, iteration: number, phase: string): string {
+  const dir = pathInside(outputDir, 'loop-artifacts');
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw err;
+  }
+  const prefix = `iter-${iteration}-${phase}-`;
+  const match = names.find(
+    (name) =>
+      name.startsWith(prefix) &&
+      name.endsWith('.md') &&
+      !name.includes('/') &&
+      !name.includes('\\') &&
+      !name.includes('..')
+  );
+  if (!match) return '';
+  const filePath = pathInside(dir, match);
+  try {
+    return readStepArtifactBody(filePath);
   } catch {
     return '';
   }
 }
 
+function fixtureLoopStatus(value: string | undefined): string {
+  if (value === 'failed') return 'failed';
+  if (value === 'cancelled') return 'cancelled';
+  return 'escalated';
+}
+
+function fixtureVerdict(value: string | undefined): string {
+  if (value === 'approved') return 'approved';
+  if (value === 'changes_requested') return 'changes_requested';
+  return 'unknown';
+}
+
+function fixtureTesting(value: string | undefined): string {
+  if (value === 'fail') return 'fail';
+  if (value === 'pass') return 'pass';
+  if (value === 'unknown') return 'unknown';
+  return 'unknown tester output';
+}
+
+function clipText(value: string): string {
+  return value.replace(/\u0000/g, '').slice(0, 8_000);
+}
+
 /** Append a failed or escalated loop run to the mock task pack. */
 export function saveFailedRunAsFixture(
   workItemId: string,
-  options: { note?: string; packPath?: string } = {}
+  options: { packPath?: string } = {}
 ): { id: string; path: string; task: SavedLoopTask } {
   const item = getWorkItem(workItemId);
   if (!item) throw new Error('Work item not found');
@@ -52,42 +118,43 @@ export function saveFailedRunAsFixture(
 
   const outputDir = resolveWorkItemOutputDir(item);
   const iteration = run.iteration || 1;
-  const review = artifactBody(outputDir, iteration, 'review') || run.verdict || 'unknown';
-  const testing =
-    artifactBody(outputDir, iteration, 'testing') ||
-    (run.testingVerdict && run.testingVerdict !== 'na' ? run.testingVerdict : 'unknown tester output');
-  const implementation =
-    artifactBody(outputDir, iteration, 'implementation') ||
-    run.evalSummary ||
-    `Saved from ${item.key} without an implementation artifact.`;
+  const review = clipText(artifactBody(outputDir, iteration, 'review') || fixtureVerdict(run.verdict));
+  const testing = clipText(artifactBody(outputDir, iteration, 'testing') || fixtureTesting(run.testingVerdict));
+  const implementation = clipText(
+    artifactBody(outputDir, iteration, 'implementation') || 'Saved without an implementation artifact.'
+  );
+
+  const packPath = path.resolve(options.packPath || resolveFixturePackPath());
+  const packDir = path.dirname(packPath);
+  const packFile = pathInside(packDir, path.basename(packPath));
+  const existingRaw = readIfPresent(packFile);
+  const existing = existingRaw === null ? [] : (JSON.parse(existingRaw) as SavedLoopTask[]);
+  if (!Array.isArray(existing)) throw new Error('Fixture pack is not a task list');
 
   const task: SavedLoopTask = {
-    id: `saved-${item.key.toLowerCase()}-${run.id.slice(0, 8)}`,
+    id: `saved-${existing.length + 1}`,
     kind: 'regression',
     implementation,
     testing,
     review,
     expect: {
-      loopStatus: run.loopStatus || 'escalated',
-      reviewVerdict: run.verdict || 'unknown',
+      loopStatus: fixtureLoopStatus(run.loopStatus),
+      reviewVerdict: fixtureVerdict(run.verdict),
     },
-    sourceRunId: run.id,
-    note: options.note?.trim() || undefined,
   };
 
-  const packPath = options.packPath || resolveFixturePackPath();
-  fs.mkdirSync(path.dirname(packPath), { recursive: true });
-  const existing = fs.existsSync(packPath)
-    ? (JSON.parse(fs.readFileSync(packPath, 'utf-8')) as SavedLoopTask[])
-    : [];
-  if (!Array.isArray(existing)) throw new Error('Fixture pack is not a task list');
   const without = existing.filter((entry) => entry.id !== task.id);
   without.push(task);
-  fs.writeFileSync(packPath, `${JSON.stringify(without, null, 2)}\n`, 'utf-8');
+  const body = `${JSON.stringify(without, null, 2)}\n`;
+  writeReplacing(packFile, body);
 
-  const copyPath = path.join(outputDir, 'loop-artifacts', 'saved-fixture.json');
-  fs.mkdirSync(path.dirname(copyPath), { recursive: true });
-  fs.writeFileSync(copyPath, `${JSON.stringify(task, null, 2)}\n`, 'utf-8');
+  const copyPath = pathInside(outputDir, 'loop-artifacts', 'saved-fixture.json');
+  const copyRoot = path.resolve(outputDir);
+  const copyPrefix = copyRoot.endsWith(path.sep) ? copyRoot : `${copyRoot}${path.sep}`;
+  if (copyPath !== copyRoot && !copyPath.startsWith(copyPrefix)) {
+    throw new Error('Path escapes allowed root');
+  }
+  writeReplacing(copyPath, `${JSON.stringify(task, null, 2)}\n`);
 
-  return { id: task.id, path: packPath, task };
+  return { id: task.id, path: packFile, task };
 }

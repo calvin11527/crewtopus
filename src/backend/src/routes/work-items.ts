@@ -570,8 +570,7 @@ router.get('/:id/loop-runs', (req: Request, res: Response) => {
 
 router.post('/:id/save-fixture', (req: Request, res: Response) => {
   try {
-    const note = typeof req.body?.note === 'string' ? req.body.note : undefined;
-    const saved = saveFailedRunAsFixture(req.params.id, { note });
+    const saved = saveFailedRunAsFixture(req.params.id);
     res.status(201).json({ id: saved.id, path: saved.path, expect: saved.task.expect });
   } catch (err) {
     const message = (err as Error).message;
