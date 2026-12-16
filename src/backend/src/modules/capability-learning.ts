@@ -155,6 +155,17 @@ export function listCapabilityFacts(agentType?: AgentType): CapabilityFact[] {
   return rows.map(mapFact);
 }
 
+/** Open suggestions the operator must apply or dismiss before a pipeline start. */
+export function criticalSuggestionBlockMessage(): string | null {
+  const critical = listImprovementSuggestions('open').filter((s) => s.severity === 'critical');
+  if (critical.length === 0) return null;
+  const titles = critical
+    .slice(0, 3)
+    .map((s) => s.title)
+    .join('; ');
+  return `Critical suggestions are open (${titles}). Apply or dismiss them before running the pipeline.`;
+}
+
 export function listImprovementSuggestions(status: SuggestionStatus | 'all' = 'open'): ImprovementSuggestion[] {
   const db = getDatabase();
   const rows =

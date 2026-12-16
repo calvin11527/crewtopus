@@ -30,7 +30,12 @@ export class AntigravityAdapter implements AgentAdapter {
       return {
         content,
         tokenCount: estimateTokens(prompt) + estimateTokens(content),
-        metadata: { adapter: 'antigravity', exitCode: result.exitCode, model: model ?? null },
+        metadata: {
+          adapter: 'antigravity',
+          exitCode: result.exitCode,
+          model: model ?? null,
+          tokenSource: 'estimate',
+        },
       };
     } finally {
       if (streamCtx?.workItemId) {

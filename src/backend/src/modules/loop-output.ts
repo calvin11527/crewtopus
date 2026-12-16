@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import type { WorkItem } from '../types';
-import type { EvalResult, ReviewVerdict, TestingVerdict } from './eval-harness';
+import type { EvalResult, ReviewVerdict } from './eval-harness';
 import { resolveWorkItemOutputDir, resolveWorkItemWorkDir, hasLinkedRepository } from './work-item-context';
 import { logWorkItemActivity } from './work-item-activity';
 
@@ -192,6 +192,135 @@ export function writeLoopStepArtifact(input: {
   return file;
 }
 
+/** Reviewer / tester / harness booleans. Unknown tester output is not a pass. */
+export function loopCompletionGates(input: {
+  reviewVerdict: ReviewVerdict;
+  testingVerdict?: string;
+  evalResults: Array<{ passed: boolean }>;
+}): { reviewer: boolean; tester: boolean; harness: boolean } {
+  return {
+    reviewer: input.reviewVerdict === 'approved',
+    tester: input.testingVerdict === 'pass',
+    harness: input.evalResults.every((e) => e.passed),
+  };
+}
+
+/** First paragraph, collapsed, for prompts that cite an artifact instead of pasting it. */
+export function oneParagraphSummary(content: string, max = 480): string {
+  const flat = content.replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, max).trimEnd()}…`;
+}
+
+/** Drop the artifact header so a resumed phase can re-parse the step body. */
+export function readStepArtifactBody(file: string): string {
+  const raw = fs.readFileSync(file, 'utf-8').replace(/\s+$/, '');
+  const marker = raw.indexOf('\n\n');
+  if (marker < 0) return raw;
+  let body = raw.slice(marker + 2);
+  if (body.startsWith('Audit:')) {
+    const next = body.indexOf('\n\n');
+    body = next >= 0 ? body.slice(next + 2) : body;
+  }
+  return body.trim();
+}
+
+export interface LoopResumePoint {
+  phase: 'review' | 'evals';
+  iteration: number;
+  implementFile?: string;
+  reviewFile?: string;
+  testingFile?: string;
+}
+
+/** Latest iteration that already has an implementation or review artifact on disk. */
+export function findLoopResumePoint(outputDir: string, sinceMs?: number): LoopResumePoint | null {
+  const dir = path.join(outputDir, 'loop-artifacts');
+  if (!outputDir || !fs.existsSync(dir)) return null;
+  const byIter = new Map<number, { impl?: string; review?: string; testing?: string }>();
+  let best = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const match = name.match(/^iter-(\d+)-(implementation|review|testing)-.+\.md$/);
+    if (!match) continue;
+    const fullPath = path.join(dir, name);
+    if (sinceMs != null) {
+      try {
+        if (fs.statSync(fullPath).mtimeMs + 2_000 < sinceMs) continue;
+      } catch {
+        continue;
+      }
+    }
+    const iteration = Number(match[1]);
+    const entry = byIter.get(iteration) ?? {};
+    const full = fullPath;
+    if (match[2] === 'implementation') entry.impl = full;
+    if (match[2] === 'review') entry.review = full;
+    if (match[2] === 'testing') entry.testing = full;
+    byIter.set(iteration, entry);
+    if (iteration > best) best = iteration;
+  }
+  const entry = byIter.get(best);
+  if (!entry) return null;
+  if (entry.review) {
+    return {
+      phase: 'evals',
+      iteration: best,
+      implementFile: entry.impl,
+      reviewFile: entry.review,
+      testingFile: entry.testing,
+    };
+  }
+  if (entry.impl) {
+    return { phase: 'review', iteration: best, implementFile: entry.impl, testingFile: entry.testing };
+  }
+  return null;
+}
+
+const SCRATCHPAD_NAME = 'scratchpad.md';
+
+export function scratchpadFilePath(outputDir: string): string {
+  return path.join(outputDir, SCRATCHPAD_NAME);
+}
+
+/** Rewrite the harness-owned scratchpad at the end of a phase. Opt-in callers only. */
+export function writePhaseScratchpad(input: {
+  outputDir: string;
+  phase: string;
+  iteration: number;
+  content: string;
+  filesTouched: string[];
+}): string {
+  const decision = oneParagraphSummary(input.content, 280) || '(none)';
+  const questionLine = input.content
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.includes('?'));
+  const openQuestion = questionLine ? oneParagraphSummary(questionLine, 200) : 'None recorded.';
+  const files =
+    input.filesTouched.length > 0 ? input.filesTouched.map((f) => `- ${f}`).join('\n') : '- (none)';
+  const body = [
+    '# Scratchpad',
+    '',
+    `Phase: ${input.phase}`,
+    `Iteration: ${input.iteration}`,
+    '',
+    '## Decision',
+    decision,
+    '',
+    '## Open question',
+    openQuestion,
+    '',
+    '## Files touched',
+    files,
+    '',
+  ].join('\n');
+  fs.mkdirSync(input.outputDir, { recursive: true });
+  const file = scratchpadFilePath(input.outputDir);
+  fs.writeFileSync(file, body, 'utf-8');
+  return file;
+}
+
 /** Persist eval + gate summary for an iteration (artifact-first memory). */
 export function writeLoopEvalArtifact(input: {
   item: WorkItem;
@@ -199,7 +328,7 @@ export function writeLoopEvalArtifact(input: {
   iteration: number;
   evalResults: EvalResult[];
   reviewVerdict: ReviewVerdict;
-  testingVerdict?: TestingVerdict;
+  testingVerdict?: string;
 }): string {
   const dir = path.join(resolveArtifactDir(input.item, input.workDir), 'loop-artifacts');
   fs.mkdirSync(dir, { recursive: true });
@@ -212,11 +341,11 @@ export function writeLoopEvalArtifact(input: {
         iteration: input.iteration,
         reviewVerdict: input.reviewVerdict,
         testingVerdict: input.testingVerdict ?? 'unknown',
-        gates: {
-          reviewer: input.reviewVerdict === 'approved',
-          tester: input.testingVerdict === 'pass' || input.testingVerdict === 'unknown',
-          harness: input.evalResults.every((e) => e.passed),
-        },
+        gates: loopCompletionGates({
+          reviewVerdict: input.reviewVerdict,
+          testingVerdict: input.testingVerdict,
+          evalResults: input.evalResults,
+        }),
         evals: input.evalResults,
       },
       null,

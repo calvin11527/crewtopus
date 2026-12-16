@@ -289,6 +289,7 @@ export interface WorkflowLoop {
   onExhausted: WorkflowLoopOnExhausted;
   verdictParser?: string;
   evals?: LoopEval[];
+  untilMatchPattern?: string;
 }
 
 export interface WorkflowDefinition {

@@ -34,7 +34,13 @@ export class ClaudeAdapter implements AgentAdapter {
       return {
         content,
         tokenCount: estimateTokens(prompt) + estimateTokens(content),
-        metadata: { adapter: 'claude', exitCode: result.exitCode, model: model ?? null, cwd: cwd ?? null },
+        metadata: {
+          adapter: 'claude',
+          exitCode: result.exitCode,
+          model: model ?? null,
+          cwd: cwd ?? null,
+          tokenSource: 'estimate',
+        },
       };
     } finally {
       if (streamCtx?.workItemId) {

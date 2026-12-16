@@ -153,6 +153,7 @@ export function applyWorkItemSocketMessage(qc: QueryClient, msg: WSMessage): boo
       (status === 'completed' || status === 'failed' || status === 'cancelled')
     ) {
       qc.invalidateQueries({ queryKey: queryKeys.workItemLoop(workItemId) });
+      qc.invalidateQueries({ queryKey: queryKeys.workItemLoopRuns(workItemId) });
       qc.invalidateQueries({ queryKey: queryKeys.workItemDeliverables(workItemId) });
       qc.invalidateQueries({ queryKey: queryKeys.workItemActivity(workItemId) });
     }

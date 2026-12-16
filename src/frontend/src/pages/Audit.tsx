@@ -9,7 +9,8 @@ function auditContent(entry: { responseMetadata?: Record<string, unknown> }): st
 }
 
 export default function Audit() {
-  const { data: entries, isLoading } = useAuditLog();
+  const [workItemId, setWorkItemId] = useState('');
+  const { data: entries, isLoading } = useAuditLog(workItemId.trim() || undefined);
   const { data: stats } = useAuditStats();
   const [expandedId, setExpandedId] = useState<string | null>(
     typeof window !== 'undefined' && window.location.hash ? window.location.hash.slice(1) : null
@@ -20,6 +21,15 @@ export default function Audit() {
       <header className="page-header">
         <h2>Audit Log</h2>
         <p className="page-subtitle">Immutable trace of all agent operations — click a row to see agent output</p>
+        <label className="audit-work-item-filter">
+          Work item
+          <input
+            className="input input--sm"
+            placeholder="Filter by work item id"
+            value={workItemId}
+            onChange={(e) => setWorkItemId(e.target.value)}
+          />
+        </label>
       </header>
 
       <div className="stats-grid" style={{ marginBottom: 24 }}>

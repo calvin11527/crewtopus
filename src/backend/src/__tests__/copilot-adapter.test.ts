@@ -27,7 +27,6 @@ describe('CopilotAdapter', () => {
         '-C',
         '/tmp/agenthub-work/AH-58',
         '--allow-all-tools',
-        '--allow-all-paths',
         '--model',
         'auto',
       ]),
@@ -35,6 +34,8 @@ describe('CopilotAdapter', () => {
       600_000,
       undefined
     );
+    const args = (base.spawnCli as jest.Mock).mock.calls[0][1] as string[];
+    expect(args).not.toContain('--allow-all-paths');
   });
 
   it('uses 10-minute timeout and write flags for BA analysis', async () => {
@@ -60,7 +61,6 @@ describe('CopilotAdapter', () => {
         '-C',
         '/tmp/agenthub-work/AH-69',
         '--allow-all-tools',
-        '--allow-all-paths',
         '--model',
         'auto',
       ]),

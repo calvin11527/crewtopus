@@ -12,11 +12,14 @@ import {
   Square,
   Trash2,
   X,
+  Check,
 } from 'lucide-react';
 import AgentConsole from '../../components/AgentConsole';
 import StatusBadge from '../../components/StatusBadge';
 import WorkItemAgentHistory from '../../components/WorkItemAgentHistory';
-import type { PipelineStepResult } from '../../api/hooks';
+import { useApprovals, useApproveRequest, useRejectRequest, useWorkItemLoopRuns, type PipelineStepResult } from '../../api/hooks';
+import LoopGateLights from './LoopGateLights';
+import { gatesFromLoopRun, type GateState } from '../../utils/loop-gates';
 import type { useWorkItemAgentConsole } from '../../hooks/useWorkItemAgentConsole';
 import { workItemLifecycleChip } from '../../utils/work-item-agent-history';
 import type { WorkItemNow } from '../../utils/derive-work-item-now';
@@ -97,6 +100,7 @@ interface WorkItemDetailProps {
   now: WorkItemNow;
   onRetry?: (item: WorkItem) => void;
   onSetLoopPasses?: (item: WorkItem, passes: number) => void;
+  pipelineBlockedReason?: string | null;
 }
 
 function OverviewSection({
@@ -218,53 +222,70 @@ function FilesSection({
   );
 }
 
-function deriveTestingVerdict(steps: PipelineStepResult[]): 'pass' | 'fail' | 'unknown' | 'na' {
-  const testing = [...steps].reverse().find((s) => s.phase === 'testing');
-  if (!testing) return 'na';
-  const first = (testing.content || '').split('\n')[0]?.trim().toUpperCase() || '';
-  if (/^FAIL\b/.test(first) || first.includes('FAIL')) return 'fail';
-  if (/^PASS\b/.test(first) || first.includes('PASS')) return 'pass';
-  if (/\bFAIL\b/i.test(testing.content || '')) return 'fail';
-  if (/\bPASS\b/i.test(testing.content || '')) return 'pass';
-  return 'unknown';
-}
-
-/** Dual-gate strip: reviewer · tester · harness evidence. */
-function LoopGateLights({
-  reviewVerdict,
-  steps,
-  evalResults,
-}: {
-  reviewVerdict: string;
-  steps: PipelineStepResult[];
-  evalResults?: EvalResult[];
-}) {
-  const tester = deriveTestingVerdict(steps);
-  const harness =
-    !evalResults || evalResults.length === 0
+function gatesFromPipeline(result: PipelineResultState): {
+  reviewer: GateState;
+  tester: GateState;
+  harness: GateState;
+} {
+  const testing = [...result.steps].reverse().find((s) => s.phase === 'testing');
+  let tester: GateState = 'na';
+  if (testing) {
+    const first = (testing.content || '').split('\n')[0]?.trim().toUpperCase() || '';
+    if (/FAIL/.test(first) || /\bFAIL\b/i.test(testing.content || '')) tester = 'fail';
+    else if (/PASS/.test(first) || /\bPASS\b/i.test(testing.content || '')) tester = 'pass';
+    else tester = 'unknown';
+  }
+  const harness: GateState =
+    !result.evalResults || result.evalResults.length === 0
       ? 'na'
-      : evalResults.every((e) => e.passed)
+      : result.evalResults.every((e) => e.passed)
         ? 'pass'
         : 'fail';
-  const reviewer = reviewVerdict === 'approved' ? 'pass' : reviewVerdict === 'changes_requested' ? 'fail' : 'unknown';
+  const reviewer: GateState =
+    result.reviewVerdict === 'approved' ? 'pass' : result.reviewVerdict === 'changes_requested' ? 'fail' : 'unknown';
+  return { reviewer, tester, harness };
+}
 
-  const lights: Array<{ id: string; label: string; state: string }> = [
-    { id: 'reviewer', label: 'Reviewer', state: reviewer },
-    { id: 'tester', label: 'Tester', state: tester },
-    { id: 'harness', label: 'Harness', state: harness },
-  ];
+function CardApprovalActions({ workItemId }: { workItemId: string }) {
+  const { data: approvals } = useApprovals();
+  const approve = useApproveRequest();
+  const reject = useRejectRequest();
+  const pending = approvals?.filter((a) => a.status === 'pending' && a.workItemId === workItemId) ?? [];
+
+  if (pending.length === 0) {
+    return (
+      <a className="btn btn--sm btn--primary" href="/privacy">
+        Approve on Privacy
+      </a>
+    );
+  }
 
   return (
-    <ul className="loop-gate-lights" aria-label="Completion gates">
-      {lights.map((g) => (
-        <li key={g.id} className={`loop-gate-light loop-gate-light--${g.state}`}>
-          <span className="loop-gate-light-mark" aria-hidden>
-            {g.state === 'pass' ? '✓' : g.state === 'fail' ? '✗' : g.state === 'na' ? '–' : '?'}
-          </span>
-          <span>{g.label}</span>
-        </li>
+    <div className="board-now-approve">
+      {pending.map((req) => (
+        <span key={req.id} className="board-now-approve-row">
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            disabled={approve.isPending}
+            onClick={() => approve.mutate(req.id)}
+          >
+            <Check size={14} /> Approve
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            disabled={reject.isPending}
+            onClick={() => reject.mutate(req.id)}
+          >
+            <X size={14} /> Reject
+          </button>
+        </span>
       ))}
-    </ul>
+      <a className="board-now-approve-all" href="/privacy">
+        All requests
+      </a>
+    </div>
   );
 }
 
@@ -275,6 +296,7 @@ function RunSection({
   onConsoleHeight,
   onCommitConsoleHeight,
   pipelineResult,
+  persistedGates,
   latestAgentResult,
   latestCompleted,
   now,
@@ -285,6 +307,7 @@ function RunSection({
   onConsoleHeight: (height: number) => void;
   onCommitConsoleHeight: (height: number) => void;
   pipelineResult: PipelineResultState | null;
+  persistedGates: { reviewer: GateState; tester: GateState; harness: GateState; summary?: string } | null;
   latestAgentResult: AgentOutputState | null;
   latestCompleted?: WorkItemActivity;
   now: WorkItemNow;
@@ -303,6 +326,16 @@ function RunSection({
         onClear={agentConsole.clearConsole}
       />
 
+      {!pipelineResult && persistedGates && (
+        <div className="pipeline-result-panel">
+          <h4>
+            <GitBranch size={16} /> Last loop
+          </h4>
+          <LoopGateLights {...persistedGates} />
+          {persistedGates.summary ? <p className="pipeline-verdict">{persistedGates.summary}</p> : null}
+        </div>
+      )}
+
       {pipelineResult && (
         <div className="pipeline-result-panel">
           <h4>
@@ -313,11 +346,7 @@ function RunSection({
             {' · '}
             {pipelineResult.iterations} iteration(s) · {LOOP_STATUS_LABEL[pipelineResult.loopStatus]}
           </p>
-          <LoopGateLights
-            reviewVerdict={pipelineResult.reviewVerdict}
-            steps={pipelineResult.steps}
-            evalResults={pipelineResult.evalResults}
-          />
+          <LoopGateLights {...gatesFromPipeline(pipelineResult)} />
           {pipelineResult.evalResults && pipelineResult.evalResults.length > 0 && (
             <ul className="eval-checklist">
               {pipelineResult.evalResults.map((e) => (
@@ -425,8 +454,14 @@ export default function WorkItemDetail({
   now,
   onRetry,
   onSetLoopPasses,
+  pipelineBlockedReason,
 }: WorkItemDetailProps) {
   const chip = workItemLifecycleChip(boardItem);
+  const { data: loopRuns } = useWorkItemLoopRuns(boardItem.id);
+  const latestRun = loopRuns?.[0];
+  const persistedGates = latestRun
+    ? { ...gatesFromLoopRun(latestRun), summary: latestRun.evalSummary }
+    : null;
   const [tab, setTab] = useState<DetailTab>('overview');
   const userPickedTab = useRef(false);
 
@@ -583,8 +618,11 @@ export default function WorkItemDetail({
                   type="button"
                   className={`btn btn--sm${needsReview ? ' btn--ghost' : ' btn--primary'}`}
                   onClick={() => onRunPipeline(boardItem)}
-                  disabled={detailBusy.busy || pipelinePending || lifecyclePending}
-                  title={detailBusy.busy ? detailBusy.message : 'Run Grok → Copilot pipeline'}
+                  disabled={detailBusy.busy || pipelinePending || lifecyclePending || Boolean(pipelineBlockedReason)}
+                  title={
+                    pipelineBlockedReason ||
+                    (detailBusy.busy ? detailBusy.message : 'Run Grok → Copilot pipeline')
+                  }
                 >
                   <GitBranch size={14} /> Run pipeline
                 </button>
@@ -636,11 +674,7 @@ export default function WorkItemDetail({
                   {now.elapsedLabel ? ` · ${now.elapsedLabel}` : ''}
                 </p>
               </div>
-              {now.cta === 'approve' && (
-                <a className="btn btn--sm btn--primary" href="/privacy">
-                  Approve
-                </a>
-              )}
+              {now.cta === 'approve' && <CardApprovalActions workItemId={boardItem.id} />}
               {now.cta === 'retry' && onRetry && (
                 <button type="button" className="btn btn--sm btn--primary" onClick={() => onRetry(boardItem)}>
                   Retry
@@ -729,6 +763,7 @@ export default function WorkItemDetail({
                       onConsoleHeight={onConsoleHeight}
                       onCommitConsoleHeight={onCommitConsoleHeight}
                       pipelineResult={pipelineResult}
+                      persistedGates={persistedGates}
                       latestAgentResult={latestAgentResult}
                       latestCompleted={latestCompleted}
                       now={now}
@@ -753,6 +788,7 @@ export default function WorkItemDetail({
                     onConsoleHeight={onConsoleHeight}
                     onCommitConsoleHeight={onCommitConsoleHeight}
                     pipelineResult={pipelineResult}
+                    persistedGates={persistedGates}
                     latestAgentResult={latestAgentResult}
                     latestCompleted={latestCompleted}
                     now={now}

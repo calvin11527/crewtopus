@@ -432,6 +432,10 @@ export function buildWorkItemContextGroups(
   const residualRepo = uniquePaths(filteredRepo, seen).slice(0, repoCap);
 
   const groups: ContextFileGroup[] = [];
+  const scratchpadPath = resolvedWorkDir ? path.join(resolvedWorkDir, 'scratchpad.md') : '';
+  if (scratchpadPath && fs.existsSync(scratchpadPath)) {
+    groups.push({ tier: 1, label: 'scratchpad', filePaths: uniquePaths([scratchpadPath], seen) });
+  }
   if (deltaPaths.length > 0) {
     groups.push({ tier: 1, label: 'work-dir-delta', filePaths: deltaPaths });
     groups.push({

@@ -69,6 +69,8 @@ export function deriveWorkItemNow(input: {
   job?: LoopJobLite | null;
   hasCliOutput?: boolean;
   nowMs?: number;
+  /** Named gate that stopped the last run: tests, review, no diff, or an eval id. */
+  blockReason?: string | null;
 }): WorkItemNow {
   const nowMs = input.nowMs ?? Date.now();
   const job = input.job ?? null;
@@ -97,7 +99,7 @@ export function deriveWorkItemNow(input: {
     return {
       visible: true,
       title: 'Paused — your approval',
-      detail: `${phase} is waiting on Privacy & Security before it can talk to ${agentBit}.`,
+      detail: `${phase} is waiting for your approval on this card before it can talk to ${agentBit}. Privacy still lists every pending request.`,
       elapsedLabel,
       severity: 'needs_you',
       cta: 'approve',
@@ -111,18 +113,21 @@ export function deriveWorkItemNow(input: {
 
   if (job?.status === 'failed' || input.item.loopStatus === 'failed') {
     const err = job?.error?.trim() || 'The last run stopped.';
+    const reason = input.blockReason?.trim();
     return {
       visible: true,
-      title: 'Stopped',
-      detail: err,
+      title: reason ? `Blocked: ${reason}` : 'Stopped',
+      detail: reason ? `${err} Gate: ${reason}.` : err,
       elapsedLabel,
       severity: 'failed',
       cta: 'retry',
       phaseLabel: phase,
       waitReason: 'Failed',
       jobStatus: 'failed',
-      cardLine: 'Stopped',
-      bannerLine: `${input.item.key} stopped: ${err.slice(0, 80)}`,
+      cardLine: reason ? `Blocked: ${reason}` : 'Stopped',
+      bannerLine: reason
+        ? `${input.item.key} blocked: ${reason}`
+        : `${input.item.key} stopped: ${err.slice(0, 80)}`,
     };
   }
 
@@ -158,7 +163,13 @@ export function deriveWorkItemNow(input: {
     };
   }
 
-  if (job?.status === 'running' || input.item.loopStatus === 'running' || input.item.status === 'in_progress') {
+  const liveProgress =
+    job?.status === 'running' ||
+    input.item.loopStatus === 'running' ||
+    (input.item.status === 'in_progress' &&
+      input.item.loopStatus !== 'escalated' &&
+      input.item.loopStatus !== 'failed');
+  if (liveProgress) {
     const silent = job?.status === 'running' && !input.hasCliOutput;
     let waitReason = input.hasCliOutput ? 'Live output on Run' : `Starting ${agentBit}`;
     let title = input.hasCliOutput ? `${agentBit} is working` : `Starting ${agentBit}`;
@@ -194,6 +205,25 @@ export function deriveWorkItemNow(input: {
       jobStatus: job?.status ?? 'running',
       cardLine: `${shortPhase(job?.jobType)} · ${input.hasCliOutput ? 'running' : 'starting'}${elapsedLabel ? ` ${elapsedLabel}` : ''}`,
       bannerLine: `${title} on ${input.item.key}${elapsedLabel ? ` · ${elapsedLabel}` : ''}`,
+    };
+  }
+
+  if (input.item.loopStatus === 'escalated') {
+    const reason = input.blockReason?.trim();
+    return {
+      visible: true,
+      title: reason ? `Blocked: ${reason}` : 'Blocked',
+      detail: reason
+        ? `The last run stopped on ${reason}.`
+        : 'The last run stopped before the gates passed.',
+      elapsedLabel,
+      severity: 'needs_you',
+      cta: 'retry',
+      phaseLabel: phase,
+      waitReason: reason ? `Blocked: ${reason}` : 'Blocked',
+      jobStatus: job?.status ?? 'escalated',
+      cardLine: reason ? `Blocked: ${reason}` : 'Blocked',
+      bannerLine: reason ? `${input.item.key} blocked: ${reason}` : `${input.item.key} is blocked`,
     };
   }
 

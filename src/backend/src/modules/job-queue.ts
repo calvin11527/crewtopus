@@ -3,6 +3,8 @@ import { generateId, now, parseJson } from '../utils/helpers';
 import { setGauge, incrementCounter } from '../metrics';
 import type { WorkItemStatus } from '../types';
 import { getWorkItem, updateWorkItem } from './work-items';
+import { findLoopResumePoint } from './loop-output';
+import { resolveWorkItemOutputDir } from './work-item-context';
 import { logWorkItemActivity } from './work-item-activity';
 import { envString } from '../utils/env';
 import { broadcast } from '../websocket';
@@ -362,22 +364,69 @@ export function getLatestResumableJobForWorkItem(workItemId: string): LoopJob | 
   return row ? mapJob(row) : null;
 }
 
+function resetLoopJobPending(id: string, payloadPatch: Record<string, unknown>): void {
+  const job = getLoopJob(id);
+  if (!job) return;
+  const payload = { ...job.payload, ...payloadPatch, resumedAfterRestart: true };
+  getDatabase()
+    .prepare(
+      `UPDATE loop_job
+       SET status = 'pending', error = NULL, started_at = NULL, completed_at = NULL, worker_pid = NULL, payload = ?
+       WHERE id = ?`
+    )
+    .run(JSON.stringify(payload), id);
+  updateQueueDepthGauge();
+}
+
 /** Recover jobs stuck in running state after crash (skip jobs owned by live workers). */
 export function recoverStaleLoopJobs(): number {
   const running = getDatabase()
-    .prepare(`SELECT id, work_item_id, worker_pid FROM loop_job WHERE status = 'running'`)
-    .all() as Array<{ id: string; work_item_id: string | null; worker_pid: number | null }>;
+    .prepare(`SELECT id, work_item_id, worker_pid, job_type FROM loop_job WHERE status = 'running'`)
+    .all() as Array<{
+    id: string;
+    work_item_id: string | null;
+    worker_pid: number | null;
+    job_type: string;
+  }>;
 
   let recovered = 0;
   for (const row of running) {
     if (isWorkerProcessAlive(row.worker_pid)) continue;
 
+    const item = row.work_item_id ? getWorkItem(row.work_item_id) : null;
+    const outputDir = item ? resolveWorkItemOutputDir(item) : '';
+    const run = getDatabase()
+      .prepare(
+        `SELECT started_at FROM loop_run WHERE job_id = ? ORDER BY started_at DESC LIMIT 1`
+      )
+      .get(row.id) as { started_at: string } | undefined;
+    const sinceMs = run ? new Date(run.started_at).getTime() : undefined;
+    const resume =
+      row.job_type === 'work_item_pipeline' && outputDir && run
+        ? findLoopResumePoint(outputDir, sinceMs)
+        : null;
+
+    if (resume && item) {
+      resetLoopJobPending(row.id, { resume });
+      updateWorkItem(item.id, { status: 'in_progress', loopStatus: 'running' });
+      logWorkItemActivity({
+        workItemId: item.id,
+        activityType: 'comment',
+        summary:
+          resume.phase === 'evals'
+            ? `Resuming evals on ${item.key} after restart (review artifact kept)`
+            : `Resuming review on ${item.key} after restart (implementation artifact kept)`,
+        agentType: item.assignedAgentType,
+        metadata: { event: 'loop_resume', phase: resume.phase, iteration: resume.iteration, jobId: row.id },
+      });
+      recovered++;
+      continue;
+    }
+
     failLoopJob(row.id, 'Interrupted by server restart');
     recovered++;
 
-    if (!row.work_item_id) continue;
-    const item = getWorkItem(row.work_item_id);
-    if (!item || item.status !== 'in_progress') continue;
+    if (!row.work_item_id || !item || item.status !== 'in_progress') continue;
     updateWorkItem(row.work_item_id, {
       status: 'todo',
       loopStatus: item.loopStatus === 'running' ? 'failed' : 'idle',

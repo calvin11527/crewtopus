@@ -66,10 +66,11 @@ export function resolveGrokMaxTurns(): number | undefined {
 /**
  * Pass `--no-plan` so Grok does not open an inner plan before the crew phase.
  * Review steps that already selected permission mode `plan` keep that mode.
+ * A work item that asks for a plan (`config.requestPlan`) also keeps plan review.
  * `GROK_NO_PLAN=false` (or `0`) turns the flag off.
  */
-export function resolveGrokNoPlan(permissionMode: GrokPermissionMode): boolean {
-  if (permissionMode === 'plan') return false;
+export function resolveGrokNoPlan(permissionMode: GrokPermissionMode, requestsPlan = false): boolean {
+  if (permissionMode === 'plan' || requestsPlan) return false;
   const raw = process.env.GROK_NO_PLAN;
   if (raw === 'false' || raw === '0') return false;
   return true;
@@ -83,7 +84,7 @@ function resolveGrokPermissionMode(
 ): GrokPermissionMode {
   if (configured) return normalizeGrokPermissionMode(configured);
   const needsFileTools = capability === 'implementation' || Boolean(cwd);
-  if (needsFileTools) return 'bypassPermissions';
+  if (needsFileTools) return 'acceptEdits';
   return normalizeGrokPermissionMode(process.env.GROK_PERMISSION_MODE || 'acceptEdits');
 }
 
@@ -196,6 +197,7 @@ export class GrokAdapter implements AgentAdapter {
       input.config?.permissionMode != null
         ? normalizeGrokPermissionMode(String(input.config.permissionMode))
         : resolveGrokPermissionMode(capability, cwd);
+    const requestsPlan = input.config?.requestPlan === true;
     const alwaysApprove =
       typeof input.config?.alwaysApprove === 'boolean'
         ? input.config.alwaysApprove
@@ -229,7 +231,7 @@ export class GrokAdapter implements AgentAdapter {
     restArgs.push('--model', model);
     const maxTurns = resolveGrokMaxTurns();
     if (maxTurns !== undefined) restArgs.push('--max-turns', String(maxTurns));
-    if (resolveGrokNoPlan(permissionMode)) restArgs.push('--no-plan');
+    if (resolveGrokNoPlan(permissionMode, requestsPlan)) restArgs.push('--no-plan');
     if (cwd) {
       fs.mkdirSync(cwd, { recursive: true });
       restArgs.push('--cwd', cwd);
@@ -264,6 +266,7 @@ export class GrokAdapter implements AgentAdapter {
           permissionMode,
           outputFormat,
           model: model ?? null,
+          tokenSource: 'estimate',
         },
       };
     } finally {

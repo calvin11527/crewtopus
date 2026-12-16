@@ -17,7 +17,7 @@ import { generateId, now, parseJson } from '../utils/helpers';
 import { broadcast } from '../websocket';
 import { logWorkItemActivity, listWorkItemActivity } from './work-item-activity';
 import { getEmployment } from './agent-employment';
-import { resolveSkillDefinition } from './agent-skills';
+import { materializeSkillFiles, resolveSkillDefinition } from './agent-skills';
 import { resolveWithinRoot } from '../utils/safe-path';
 
 const BOARD_COLUMNS: WorkItemStatus[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
@@ -104,10 +104,8 @@ export function diffWorkDirFiles(
   return { created, updated };
 }
 
-const MAX_SKILL_PROMPT_CHARS = 2000;
-
-/** Append hired-agent role and skill expertise for prompt grounding. */
-export function buildAgentSkillsPromptSection(agentId?: string): string {
+/** Append hired-agent role plus a skill index (id, one line, path). Bodies stay on disk. */
+export function buildAgentSkillsPromptSection(agentId?: string, workDir?: string): string {
   if (!agentId) return '';
   const employment = getEmployment(agentId);
   if (!employment) return '';
@@ -121,14 +119,23 @@ export function buildAgentSkillsPromptSection(agentId?: string): string {
 
   if (employment.skills.length === 0) return lines.join('\n');
 
+  let files: Record<string, string> = {};
+  if (workDir) {
+    try {
+      files = materializeSkillFiles(workDir, employment.skills);
+    } catch {
+      files = {};
+    }
+  }
+
   lines.push('\n\n## Agent skills');
-  let used = 0;
+  lines.push('Read the skill file when you need the procedure. The body is not inlined here.');
   for (const skillId of employment.skills) {
     const skill = resolveSkillDefinition(skillId);
-    const line = `- ${skill?.label ?? skillId}: ${skill?.description ?? skillId}`;
-    if (used + line.length > MAX_SKILL_PROMPT_CHARS) break;
-    lines.push(line);
-    used += line.length;
+    const oneLine = skill?.description ?? skillId;
+    const label = skill?.label ?? skillId;
+    const file = files[skillId] ?? `skills/${skillId}.md`;
+    lines.push(`- ${skillId}: ${label} — ${oneLine} — ${file}`);
   }
   return lines.join('\n');
 }
@@ -140,7 +147,7 @@ export function buildWorkItemAgentPrompt(item: WorkItem, criteria: string, workD
       'Do not only describe what you would do — actually write the files and verify they exist before finishing.'
     : '';
 
-  const skillsSection = buildAgentSkillsPromptSection(item.assignedAgentId);
+  const skillsSection = buildAgentSkillsPromptSection(item.assignedAgentId, workDir);
 
   return `Work item ${item.key}: ${item.title}\n\n${item.description || ''}${criteria}${skillsSection}${workDirSection}`;
 }
@@ -657,7 +664,7 @@ export async function runWorkItemAgent(
       wantsFiles && workDir && !hasFileArtifacts
         ? `\n\n⚠️ No new files were detected in ${workDir}. The agent may have only replied with text. ` +
           'Re-run the agent; implementation tasks grant CLI write access to the work directory. ' +
-          `If it still fails, verify the agent CLI can write to ${workDir} (Grok: bypassPermissions, Copilot: --allow-all-paths).`
+          `If it still fails, verify the agent CLI can write to ${workDir} (Grok: acceptEdits, Copilot: --add-dir for that directory).`
         : '';
 
     const fileOutcome =

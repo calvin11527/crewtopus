@@ -34,6 +34,8 @@ import {
   useStoryQueueRun,
   type StoryQueueResult,
   useWorkItemLoop,
+  useWorkItemLoopRuns,
+  useImprovementSuggestions,
   useWorkItemDeliverables,
   useWorkspaces,
   useRepositories,
@@ -73,6 +75,7 @@ import {
 } from '../constants/sprint-automation';
 import { isWorkItemBusy, workItemBusyMessage } from '../utils/work-item-busy';
 import { deriveWorkItemNow, useTickingNow } from '../utils/derive-work-item-now';
+import { blockingReason } from '../utils/loop-gates';
 import { getWorkItemLifecyclePhase } from '../utils/work-item-agent-history';
 import {
   AGENTS,
@@ -185,6 +188,12 @@ export default function Board() {
     selected?.status === 'in_progress' ||
     selected?.loopStatus === 'running';
   const { data: activity } = useWorkItemActivity(selected?.id ?? null, isSelectedBusy);
+  const { data: openSuggestions } = useImprovementSuggestions('open');
+  const criticalSuggestion = (openSuggestions ?? []).find((s) => s.severity === 'critical');
+  const pipelineBlockedReason = criticalSuggestion
+    ? `Apply or dismiss critical suggestion “${criticalSuggestion.title}” before running the pipeline.`
+    : null;
+  const { data: selectedLoopRuns } = useWorkItemLoopRuns(selected?.id ?? null);
   const { data: loopHistory } = useWorkItemLoop(selected?.id ?? null, isSelectedBusy);
   const { data: deliverables } = useWorkItemDeliverables(selected?.id ?? null, isSelectedBusy);
   const { data: workspaces } = useWorkspaces();
@@ -357,8 +366,9 @@ export default function Board() {
       job,
       hasCliOutput: agentConsole.entries.some((e) => e.stream === 'stdout' || e.stream === 'stderr'),
       nowMs: tickNow,
+      blockReason: blockingReason(selectedLoopRuns?.[0]),
     });
-  }, [boardItem, selectedLiveJob, activeJobId, polledJob, agentConsole.entries, tickNow]);
+  }, [boardItem, selectedLiveJob, activeJobId, polledJob, agentConsole.entries, tickNow, selectedLoopRuns]);
 
   const focusedProjectPath = useMemo(() => {
     if (!boardItem?.workspaceId || !selectedWorkspaceRepos?.length) return null;
@@ -549,6 +559,10 @@ export default function Board() {
   };
 
   const handleRunPipeline = async (item: WorkItem, runAsync = true, demo = false) => {
+    if (!demo && pipelineBlockedReason) {
+      setActionNotice(pipelineBlockedReason);
+      return;
+    }
     const hasJob = itemHasActiveJob(item.id);
     if (isWorkItemBusy(item, hasJob)) {
       notifyBusy(item, hasJob);
@@ -1599,6 +1613,7 @@ export default function Board() {
                         onEdit={openEdit}
                         onDelete={setDeleteTarget}
                         onMove={(next, status) => void applyMove(next, status)}
+                        pipelineBlockedReason={pipelineBlockedReason}
                         nowLine={
                           selected?.id === item.id && selectedNow.visible
                             ? selectedNow.cardLine
@@ -1624,6 +1639,9 @@ export default function Board() {
                                     ? { id: item.id, status: item.loopStatus, jobType: 'story_ba' }
                                     : null,
                                 nowMs: tickNow,
+                                blockReason: blockingReason(
+                                  selected?.id === item.id ? selectedLoopRuns?.[0] : undefined
+                                ),
                               }).cardLine
                         }
                       />
@@ -1678,6 +1696,7 @@ export default function Board() {
               next.type === 'story' ? void handleRunLifecycle(next) : void handleRunPipeline(next)
             }
             onSetLoopPasses={(next, passes) => void handleSetLoopPasses(next, passes)}
+            pipelineBlockedReason={pipelineBlockedReason}
           />
         )}
       </div>

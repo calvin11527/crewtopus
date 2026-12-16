@@ -24,7 +24,7 @@ describe('cli-permissions', () => {
     );
   });
 
-  it('adds copilot cwd and allow-all flags for implementation tasks', () => {
+  it('adds copilot cwd and tool flags for implementation tasks without all paths', () => {
     const cwd = '/tmp/agenthub-work/AH-58';
     const args = appendCopilotPermissionArgs(['-p', 'hello'], baseInput({
       config: { cwd, capability: 'implementation' },
@@ -37,12 +37,24 @@ describe('cli-permissions', () => {
         '--add-dir',
         path.resolve(cwd),
         '--allow-all-tools',
-        '--allow-all-paths',
       ])
     );
+    expect(args).not.toContain('--allow-all-paths');
   });
 
-  it('adds claude bypassPermissions for implementation tasks', () => {
+  it('adds copilot --allow-all-paths only when explicitly requested', () => {
+    const prev = process.env.COPILOT_ALLOW_ALL_PATHS;
+    process.env.COPILOT_ALLOW_ALL_PATHS = 'true';
+    const args = appendCopilotPermissionArgs(
+      ['-p', 'hello'],
+      baseInput({ config: { capability: 'implementation', allowAllPaths: true } })
+    );
+    expect(args).toContain('--allow-all-paths');
+    if (prev === undefined) delete process.env.COPILOT_ALLOW_ALL_PATHS;
+    else process.env.COPILOT_ALLOW_ALL_PATHS = prev;
+  });
+
+  it('adds claude acceptEdits for implementation tasks', () => {
     const cwd = '/tmp/agenthub-work/AH-58';
     const args = appendClaudePermissionArgs(['-p', 'hello'], baseInput({
       config: { cwd, capability: 'implementation' },
@@ -53,7 +65,7 @@ describe('cli-permissions', () => {
         '--add-dir',
         path.resolve(cwd),
         '--permission-mode',
-        'bypassPermissions',
+        'acceptEdits',
       ])
     );
   });
@@ -92,9 +104,8 @@ describe('cli-permissions', () => {
         ['-p', 'hello'],
         baseInput({ config: { cwd, capability, pipelinePhase: 'planning' } })
       );
-      expect(args).toEqual(
-        expect.arrayContaining(['--allow-all-tools', '--allow-all-paths'])
-      );
+      expect(args).toEqual(expect.arrayContaining(['--allow-all-tools']));
+      expect(args).not.toContain('--allow-all-paths');
     }
   });
 });

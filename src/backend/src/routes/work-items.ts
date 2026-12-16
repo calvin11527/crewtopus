@@ -586,6 +586,15 @@ router.post('/:id/run-pipeline', async (req: Request, res: Response) => {
       async?: boolean;
     };
 
+    if (!demo) {
+      const { criticalSuggestionBlockMessage } = await import('../modules/capability-learning');
+      const blocked = criticalSuggestionBlockMessage();
+      if (blocked) {
+        res.status(409).json({ message: blocked, code: 'critical_suggestion' });
+        return;
+      }
+    }
+
     if (runAsync !== false) {
       let item;
       try {

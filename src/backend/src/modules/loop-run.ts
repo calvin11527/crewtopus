@@ -19,6 +19,8 @@ export interface LoopRun {
   error?: string;
   evalSummary?: string;
   testingVerdict?: string;
+  phase?: string;
+  lastStepFile?: string;
   startedAt: string;
   completedAt?: string;
 }
@@ -37,6 +39,8 @@ interface LoopRunRow {
   error: string | null;
   eval_summary?: string | null;
   testing_verdict?: string | null;
+  phase?: string | null;
+  last_step_file?: string | null;
   started_at: string;
   completed_at: string | null;
 }
@@ -56,6 +60,8 @@ function mapLoopRun(row: LoopRunRow): LoopRun {
     error: row.error ?? undefined,
     evalSummary: row.eval_summary ?? undefined,
     testingVerdict: row.testing_verdict ?? undefined,
+    phase: row.phase ?? undefined,
+    lastStepFile: row.last_step_file ?? undefined,
     startedAt: row.started_at,
     completedAt: row.completed_at ?? undefined,
   };
@@ -98,6 +104,8 @@ export function updateLoopRun(
     loopStatus?: LoopStatus;
     evalSummary?: string;
     testingVerdict?: string;
+    phase?: string;
+    lastStepFile?: string;
   }
 ): void {
   const sets: string[] = [];
@@ -122,6 +130,14 @@ export function updateLoopRun(
   if (updates.testingVerdict !== undefined) {
     sets.push('testing_verdict = ?');
     params.push(updates.testingVerdict);
+  }
+  if (updates.phase !== undefined) {
+    sets.push('phase = ?');
+    params.push(updates.phase);
+  }
+  if (updates.lastStepFile !== undefined) {
+    sets.push('last_step_file = ?');
+    params.push(updates.lastStepFile);
   }
 
   if (sets.length === 0) return;
@@ -181,6 +197,43 @@ export function listLoopRuns(workItemId: string): LoopRun[] {
     .prepare('SELECT * FROM loop_run WHERE work_item_id = ? ORDER BY started_at DESC')
     .all(workItemId) as LoopRunRow[];
   return rows.map(mapLoopRun);
+}
+
+/** One durable row per loop phase: agent, tokens, artifact, and later eval ids. */
+export function recordLoopStepTrace(input: {
+  workItemId?: string;
+  loopRunId?: string;
+  iteration: number;
+  phase: string;
+  stepName?: string;
+  agentType?: string;
+  evalIds?: string[];
+  artifactPath?: string;
+  tokenCount?: number;
+  tokenSource?: string;
+}): string {
+  const id = generateId();
+  getDatabase()
+    .prepare(
+      `INSERT INTO loop_step_trace
+       (id, work_item_id, loop_run_id, iteration, phase, step_name, agent_type, eval_ids, artifact_path, token_count, token_source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      id,
+      input.workItemId ?? null,
+      input.loopRunId ?? null,
+      input.iteration,
+      input.phase,
+      input.stepName ?? null,
+      input.agentType ?? null,
+      input.evalIds ? JSON.stringify(input.evalIds) : null,
+      input.artifactPath ?? null,
+      input.tokenCount ?? null,
+      input.tokenSource ?? null,
+      now()
+    );
+  return id;
 }
 
 /** Mark stale running loop runs as failed (server restart recovery). */

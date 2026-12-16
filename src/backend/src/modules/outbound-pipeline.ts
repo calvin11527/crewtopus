@@ -87,6 +87,8 @@ export interface OutboundResult {
   approvalStatus?: ApprovalStatus;
   auditId: string;
   contextSummary?: ContextSummary;
+  /** `estimate` is chars/4. `measured` is a CLI or provider count. */
+  tokenSource?: string;
 }
 
 function isRetryableError(err: unknown, retryOn: RetryPolicy['retryOn']): boolean {
@@ -127,6 +129,19 @@ export function isMockFallbackAllowed(request: {
   return false;
 }
 
+function workItemRequestsPlan(workItemId?: string): boolean {
+  if (!workItemId) return false;
+  const item = getWorkItem(workItemId);
+  if (!item) return false;
+  return item.labels.some((label) => label === 'plan' || label === 'plan-review' || label === 'needs-plan');
+}
+
+function workspaceAllowsAllPaths(workspaceId?: string): boolean {
+  if (!workspaceId) return false;
+  const workspace = getWorkspace(workspaceId);
+  return workspace?.config?.copilotAllowAllPaths === true;
+}
+
 function resolvePermissionMode(
   profile: import('./harness-profile').HarnessProfile,
   pipelinePhase?: string,
@@ -163,6 +178,8 @@ async function executeAdapterOnce(
       cwd: request.outputDir || request.basePath || envWorkDir(),
       pipelinePhase: request.pipelinePhase,
       permissionMode: resolvePermissionMode(profile, request.pipelinePhase, request.capability),
+      requestPlan: workItemRequestsPlan(request.workItemId),
+      allowAllPaths: workspaceAllowsAllPaths(request.workspaceId),
       maxOutputBytes: profile.cliMaxOutputBytes,
       model,
       effort,
@@ -406,6 +423,10 @@ export async function executeOutboundPipeline(request: OutboundRequest): Promise
   const resolvedModel = resolveModelForAgent(request.agentId, effectiveType);
 
   const cost = estimateCost(effectiveType, output.tokenCount);
+  const tokenSource =
+    output.metadata?.tokenSource === 'measured' || output.metadata?.tokenSource === 'provider_session'
+      ? String(output.metadata.tokenSource)
+      : 'estimate';
   const auditEntry = logAuditEntry({
     id: auditId,
     agentId: request.agentId,
@@ -437,6 +458,8 @@ export async function executeOutboundPipeline(request: OutboundRequest): Promise
       contextSnapshotPath,
       attempts,
       model: resolvedModel ?? output.metadata.model ?? undefined,
+      tokenSource,
+      tokensEstimated: tokenSource === 'estimate',
       ...output.metadata,
     },
   });
@@ -447,7 +470,7 @@ export async function executeOutboundPipeline(request: OutboundRequest): Promise
     agentId: request.agentId,
     tokenCount: output.tokenCount,
     cost,
-    tokenSource: typeof output.metadata?.tokenSource === 'string' ? (output.metadata.tokenSource as 'adapter') : 'audit',
+    tokenSource: tokenSource === 'measured' ? 'measured' : tokenSource === 'provider_session' ? 'provider_session' : 'estimate',
     success: true,
   });
   recordRunLearning({
@@ -469,6 +492,7 @@ export async function executeOutboundPipeline(request: OutboundRequest): Promise
     approvalStatus,
     auditId: auditEntry.id,
     contextSummary: request.contextSummary,
+    tokenSource,
   };
 }
 

@@ -20,7 +20,7 @@ import {
   startOfCurrentMonthUtc,
 } from './provider-usage';
 
-export type TokenSource = 'estimate' | 'adapter' | 'provider_session' | 'audit' | 'none';
+export type TokenSource = 'estimate' | 'measured' | 'adapter' | 'provider_session' | 'audit' | 'none';
 export type ThrottleState = 'ok' | 'throttled' | 'quota_exceeded';
 
 export interface UsageThrottleSignal {

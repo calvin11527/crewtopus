@@ -41,7 +41,13 @@ export class OllamaAdapter implements AgentAdapter {
     return {
       content,
       tokenCount: evalCount || estimateTokens(prompt) + estimateTokens(content),
-      metadata: { adapter: 'ollama', model, host: OLLAMA_HOST, api: 'chat' },
+      metadata: {
+        adapter: 'ollama',
+        model,
+        host: OLLAMA_HOST,
+        api: 'chat',
+        tokenSource: evalCount ? 'measured' : 'estimate',
+      },
     };
   }
 

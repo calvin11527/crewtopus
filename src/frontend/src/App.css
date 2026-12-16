@@ -4242,6 +4242,40 @@ body {
   padding: 0;
 }
 
+.loop-gate-lights--compact {
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.loop-gate-lights--compact .loop-gate-light {
+  padding: 2px 6px;
+  font-size: 0.65rem;
+}
+
+.board-now-approve {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.board-now-approve-row {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.board-now-approve-all {
+  font-size: 0.75rem;
+}
+
+.audit-work-item-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+
 .loop-gate-light {
   display: inline-flex;
   align-items: center;

@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import { explicitLoopIterations } from '../types';
 import { runAgentLoop } from './loop-engine';
+import { assertLoopContract } from './loop-contract';
 import { generateId, now, parseJson } from '../utils/helpers';
 import { broadcast } from '../websocket';
 import { buildContextScope } from './context-scope';
@@ -118,12 +119,19 @@ function emitStep(executionId: string, step: number, stepName: string, status: s
   });
 }
 
+function assertWorkflowLoops(definition: WorkflowDefinition): void {
+  for (const loop of definition.loops ?? []) {
+    assertLoopContract(loop);
+  }
+}
+
 /** Create a new workflow definition. */
 export function createWorkflow(
   name: string,
   definition: WorkflowDefinition,
   workspaceId?: string
 ): Workflow {
+  assertWorkflowLoops(definition);
   const id = generateId();
   const timestamp = now();
 
@@ -161,6 +169,8 @@ export function updateWorkflow(
 ): Workflow | null {
   const existing = getWorkflow(id);
   if (!existing) return null;
+
+  if (updates.definition) assertWorkflowLoops(updates.definition);
 
   const name = updates.name ?? existing.name;
   const definition = updates.definition ?? existing.definition;

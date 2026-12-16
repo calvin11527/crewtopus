@@ -81,6 +81,7 @@ export class CopilotAdapter implements AgentAdapter {
           model,
           requestedModel: requestedModel !== model ? requestedModel : null,
           cwd: cwd ?? null,
+          tokenSource: 'estimate',
         },
       };
     } finally {

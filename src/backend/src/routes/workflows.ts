@@ -13,6 +13,7 @@ import {
   listExecutions,
 } from '../modules/workflow-engine';
 import type { WorkflowDefinition } from '../types';
+import { LoopContractError } from '../modules/loop-contract';
 
 const router = Router();
 
@@ -69,8 +70,16 @@ router.post('/', (req: Request, res: Response) => {
     res.status(400).json({ message: 'name and definition.steps or definition.loops are required' });
     return;
   }
-  const workflow = createWorkflow(name, definition, workspaceId);
-  res.status(201).json(workflow);
+  try {
+    const workflow = createWorkflow(name, definition, workspaceId);
+    res.status(201).json(workflow);
+  } catch (err) {
+    if (err instanceof LoopContractError) {
+      res.status(400).json({ message: err.message });
+      return;
+    }
+    throw err;
+  }
 });
 
 router.get('/:id', (req: Request, res: Response) => {
@@ -83,12 +92,20 @@ router.get('/:id', (req: Request, res: Response) => {
 });
 
 router.put('/:id', (req: Request, res: Response) => {
-  const workflow = updateWorkflow(req.params.id, req.body);
-  if (!workflow) {
-    res.status(404).json({ message: 'Workflow not found' });
-    return;
+  try {
+    const workflow = updateWorkflow(req.params.id, req.body);
+    if (!workflow) {
+      res.status(404).json({ message: 'Workflow not found' });
+      return;
+    }
+    res.json(workflow);
+  } catch (err) {
+    if (err instanceof LoopContractError) {
+      res.status(400).json({ message: err.message });
+      return;
+    }
+    throw err;
   }
-  res.json(workflow);
 });
 
 router.delete('/:id', (req: Request, res: Response) => {

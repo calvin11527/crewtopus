@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import type { AgentRole } from '../types';
 import { registerCapability } from './capability-registry';
 
@@ -73,6 +75,30 @@ export function validateSkillIds(skillIds: string[]): string[] {
     throw new Error(`Unknown skills: ${unknown.join(', ')}`);
   }
   return skillIds;
+}
+
+/** Write skill bodies to `skills/<id>.md` so the prompt can cite a path instead of inlining them. */
+export function materializeSkillFiles(root: string, skillIds: string[]): Record<string, string> {
+  const dir = path.join(root, 'skills');
+  fs.mkdirSync(dir, { recursive: true });
+  const written: Record<string, string> = {};
+  for (const skillId of skillIds) {
+    const skill = resolveSkillDefinition(skillId);
+    if (!skill) continue;
+    const file = path.join(dir, `${skillId}.md`);
+    const body = [
+      `# ${skill.label}`,
+      '',
+      skill.description,
+      '',
+      `Domain: ${skill.domain}`,
+      `Roles: ${skill.suggestedRoles.join(', ')}`,
+      '',
+    ].join('\n');
+    fs.writeFileSync(file, body, 'utf-8');
+    written[skillId] = file;
+  }
+  return written;
 }
 
 /** Register hired skills as agent capabilities for routing and display. */

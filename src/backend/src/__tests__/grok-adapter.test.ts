@@ -129,7 +129,7 @@ describe('GrokAdapter', () => {
     );
   });
 
-  it('should use bypassPermissions for implementation tasks with cwd', async () => {
+  it('should use acceptEdits for implementation tasks with cwd', async () => {
     jest.spyOn(base, 'spawnCli').mockResolvedValue({
       stdout: '{"text":"Done","stopReason":"EndTurn"}',
       stderr: '',
@@ -144,7 +144,7 @@ describe('GrokAdapter', () => {
 
     expect(base.spawnCli).toHaveBeenCalledWith(
       'grok',
-      expect.arrayContaining(['--permission-mode', 'bypassPermissions']),
+      expect.arrayContaining(['--permission-mode', 'acceptEdits']),
       undefined,
       180_000,
       undefined
@@ -224,7 +224,7 @@ describe('GrokAdapter', () => {
     expect(promptArg).toContain('Improve AgentHub');
   });
 
-  it('should use bypassPermissions for implementation even when GROK_PERMISSION_MODE=acceptEdits', async () => {
+  it('should keep acceptEdits for implementation when GROK_PERMISSION_MODE=acceptEdits', async () => {
     const previous = process.env.GROK_PERMISSION_MODE;
     process.env.GROK_PERMISSION_MODE = 'acceptEdits';
 
@@ -242,7 +242,7 @@ describe('GrokAdapter', () => {
 
     expect(base.spawnCli).toHaveBeenCalledWith(
       'grok',
-      expect.arrayContaining(['--permission-mode', 'bypassPermissions']),
+      expect.arrayContaining(['--permission-mode', 'acceptEdits']),
       undefined,
       180_000,
       undefined
@@ -273,6 +273,24 @@ describe('GrokAdapter', () => {
       undefined
     );
     const args = (base.spawnCli as jest.Mock).mock.calls[0][1] as string[];
+    expect(args).not.toContain('--no-plan');
+  });
+
+  it('does not force --no-plan when the work item asks for a plan', async () => {
+    jest.spyOn(base, 'spawnCli').mockResolvedValue({
+      stdout: '{"text":"Plan","stopReason":"EndTurn"}',
+      stderr: '',
+      exitCode: 0,
+    });
+
+    await adapter.execute({
+      prompt: 'Plan the change',
+      contextScope: { files: [], diffs: [], symbols: [], maxTokens: 8000, sensitivityLevel: 0 },
+      config: { capability: 'implementation', permissionMode: 'acceptEdits', requestPlan: true },
+    });
+
+    const args = (base.spawnCli as jest.Mock).mock.calls[0][1] as string[];
+    expect(args).toEqual(expect.arrayContaining(['--permission-mode', 'acceptEdits']));
     expect(args).not.toContain('--no-plan');
   });
 
